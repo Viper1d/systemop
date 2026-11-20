@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=SystemOP
+Name[sv]=SystemOP
+Name[da]=SystemOP
+Comment=System maintenance, cleanup, updates, and snapshot pruning for Omarchy
+Comment[sv]=Systemunderhåll, rensning, uppdateringar och snapshot-hantering för Omarchy
+Comment[da]=Systemvedligeholdelse, oprydning, opdateringer og snapshot-styring til Omarchy
+Exec=systemop
+Icon=systemop
+Terminal=false
+Categories=System;Utility;
+StartupWMClass=systemop

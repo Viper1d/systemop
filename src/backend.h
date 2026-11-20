@@ -1,0 +1,125 @@
+#pragma once
+
+#include <QObject>
+#include <QProcess>
+#include <QStringList>
+#include <QVariantList>
+
+class Backend : public QObject {
+    Q_OBJECT
+
+    Q_PROPERTY(QVariantList tasks READ tasks NOTIFY tasksChanged)
+    Q_PROPERTY(bool scanning READ scanning NOTIFY statsChanged)
+    Q_PROPERTY(bool running READ running NOTIFY runningChanged)
+    Q_PROPERTY(double progress READ progress NOTIFY progressChanged)
+    Q_PROPERTY(QString statusMessage READ statusMessage NOTIFY statusChanged)
+    Q_PROPERTY(QString logText READ logText NOTIFY logChanged)
+    Q_PROPERTY(bool hasSelectedTasks READ hasSelectedTasks NOTIFY tasksChanged)
+
+    Q_PROPERTY(QString omarchyVersion READ omarchyVersion NOTIFY statsChanged)
+    Q_PROPERTY(QString kernelVersion READ kernelVersion NOTIFY statsChanged)
+    Q_PROPERTY(QString diskUsed READ diskUsed NOTIFY statsChanged)
+    Q_PROPERTY(QString diskTotal READ diskTotal NOTIFY statsChanged)
+    Q_PROPERTY(QString diskAvail READ diskAvail NOTIFY statsChanged)
+    Q_PROPERTY(int diskPercent READ diskPercent NOTIFY statsChanged)
+    Q_PROPERTY(QString bootSummary READ bootSummary NOTIFY statsChanged)
+    Q_PROPERTY(int pendingUpdates READ pendingUpdates NOTIFY statsChanged)
+    Q_PROPERTY(QString cacheSizeText READ cacheSizeText NOTIFY statsChanged)
+    Q_PROPERTY(int failedUnits READ failedUnits NOTIFY statsChanged)
+    Q_PROPERTY(int orphanCount READ orphanCount NOTIFY statsChanged)
+    Q_PROPERTY(QString freedSpaceText READ freedSpaceText NOTIFY statsChanged)
+
+public:
+    explicit Backend(QObject *parent = nullptr);
+    ~Backend() override;
+
+    QVariantList tasks() const;
+    bool scanning() const { return m_scanning; }
+    bool running() const { return m_running; }
+    double progress() const { return m_progress; }
+    QString statusMessage() const { return m_statusMessage; }
+    QString logText() const { return m_logText; }
+    bool hasSelectedTasks() const;
+
+    QString omarchyVersion() const { return m_omarchyVersion; }
+    QString kernelVersion() const { return m_kernelVersion; }
+    QString diskUsed() const { return m_diskUsed; }
+    QString diskTotal() const { return m_diskTotal; }
+    QString diskAvail() const { return m_diskAvail; }
+    int diskPercent() const { return m_diskPercent; }
+    QString bootSummary() const { return m_bootSummary; }
+    int pendingUpdates() const { return m_pendingUpdates; }
+    QString cacheSizeText() const { return m_cacheSizeText; }
+    int failedUnits() const { return m_failedUnits; }
+    int orphanCount() const { return m_orphanCount; }
+    QString freedSpaceText() const { return m_freedSpaceText; }
+
+    Q_INVOKABLE void refreshStats();
+    Q_INVOKABLE void toggleTask(int index);
+    Q_INVOKABLE void toggleAllTasks();
+    Q_INVOKABLE void startMaintenance();
+    Q_INVOKABLE void cancelMaintenance();
+    Q_INVOKABLE void clearLog();
+    Q_INVOKABLE void retranslate();
+
+    static QString formatBytes(qint64 bytes);
+    static QString buildUserScript(const QStringList &taskIds);
+    static QString buildRootScript(const QStringList &taskIds);
+
+signals:
+    void tasksChanged();
+    void statsChanged();
+    void runningChanged();
+    void progressChanged();
+    void statusChanged();
+    void logChanged();
+
+private:
+    struct TaskItem {
+        QString id;
+        bool requiresRoot = false;
+        bool enabled = true;
+        QString status = "idle"; // idle, running, done, warning, error, skipped
+        QString detail;
+    };
+
+    void initTasks();
+    QString taskTitle(const QString &id) const;
+    QString taskDescription(const QString &id) const;
+    int findTaskIndex(const QString &id) const;
+    void setTaskState(const QString &id, const QString &status, const QString &detail = {});
+    void appendLog(const QString &line);
+    void processOutputLine(const QString &line);
+    void updateProgress();
+    void runNextPhase();
+    void finishMaintenance(bool cancelled, const QString &errorMsg = {});
+
+    QList<TaskItem> m_tasks;
+    QProcess m_statsProcess;
+    QProcess m_workerProcess;
+    QString m_outputBuffer;
+
+    bool m_scanning = false;
+    bool m_running = false;
+    bool m_cancelled = false;
+    int m_phase = 0; // 0 = none, 1 = user tasks, 2 = root tasks
+    QStringList m_pendingRootIds;
+    double m_progress = 0.0;
+    QString m_statusMessage;
+    QString m_logText;
+
+    QString m_omarchyVersion = "—";
+    QString m_kernelVersion = "—";
+    QString m_diskUsed = "—";
+    QString m_diskTotal = "—";
+    QString m_diskAvail = "—";
+    int m_diskPercent = 0;
+    qint64 m_diskAvailBytes = -1;
+    qint64 m_beforeAvailBytes = -1;
+    QString m_bootSummary = "—";
+    int m_pendingUpdates = 0;
+    QString m_cacheSizeText = "—";
+    int m_failedUnits = 0;
+    int m_orphanCount = 0;
+    QString m_freedSpaceText;
+};

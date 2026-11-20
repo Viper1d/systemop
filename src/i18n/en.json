@@ -1,0 +1,5 @@
+{
+  "%n pending": { "one": "%n pending", "other": "%n pending" },
+  "%n failed": { "one": "%n failed", "other": "%n failed" },
+  "%n orphans": { "one": "%n orphan", "other": "%n orphans" }
+}
