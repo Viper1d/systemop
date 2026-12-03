@@ -45,14 +45,34 @@ private slots:
     {
         const QString userScript = Backend::buildUserScript({"user_cache"});
         QVERIFY(userScript.contains("@@STEP:user_cache:START"));
+        QVERIFY(userScript.contains("google-chrome/Default/Cache"));
+        QVERIFY(userScript.contains("tracker3"));
+        QVERIFY(userScript.contains("omarchy/image-selector"));
         QVERIFY(!userScript.contains("@@STEP:mise_update:START"));
+
+        const QString updateScript = Backend::buildRootScript({"sys_update", "pkg_journal"});
+        QVERIFY(updateScript.contains("@@STEP:sys_update:START"));
+        QVERIFY(updateScript.contains("snapper -c root create -c number"));
+        QVERIFY(updateScript.contains("omarchy-keyring"));
+        QVERIFY(updateScript.contains("OMARCHY_UPDATE_PACMAN=1"));
+        QVERIFY(updateScript.contains("pacman -Qdtq"));
+        QVERIFY(updateScript.contains("paccache -rk0"));
+        QVERIFY(updateScript.contains("--vacuum-time=7d --vacuum-size=50M"));
 
         const QString rootScript = Backend::buildRootScript({"snapshots", "trim_health"});
         QVERIFY(rootScript.contains("@@STEP:snapshots:START"));
         QVERIFY(rootScript.contains("@@STEP:trim_health:START"));
         QVERIFY(!rootScript.contains("@@STEP:sys_update:START"));
-        QVERIFY(rootScript.contains("snapper -c \"$cfg\" list --csvout --columns number"));
+        QVERIFY(rootScript.contains("snapper --csvout -c \"$cfg\" list --columns number"));
         QVERIFY(rootScript.contains("limine-snapper-sync"));
+        QVERIFY(rootScript.contains("btrfs device stats /"));
+        QVERIFY(rootScript.contains("pacman -Dk"));
+
+        const QString postScript = Backend::buildPostUpdateScript();
+        QVERIFY(postScript.contains("yay -Sua"));
+        QVERIFY(postScript.contains("omarchy-migrate"));
+        QVERIFY(postScript.contains("omarchy.system-update clear"));
+        QVERIFY(postScript.contains("@@REBOOT_REQUIRED"));
     }
 
     void themeFallsBack()

@@ -3,5 +3,15 @@ set -eu
 
 ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 "$ROOT/bin/build"
+
+# Keep the Omarchy Papercraft icon template in sync so SystemOP follows theme switches live.
+if [ -f "$ROOT/pkgbuild/systemop.svg.tpl" ]; then
+  mkdir -p "$HOME/.config/omarchy/icons/papercraft"
+  cp "$ROOT/pkgbuild/systemop.svg.tpl" "$HOME/.config/omarchy/icons/papercraft/systemop.svg.tpl"
+  if command -v omarchy-theme-set-icons >/dev/null 2>&1; then
+    omarchy-theme-set-icons || true
+  fi
+fi
+
 cd "$ROOT/pkgbuild"
 exec makepkg -fsi "$@"

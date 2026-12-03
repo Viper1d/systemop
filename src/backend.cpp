@@ -1,9 +1,11 @@
 #include "backend.h"
 
 #include <QDir>
+#include <QFile>
 #include <QLocale>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QTemporaryFile>
 #include <QVariantMap>
 
 Backend::Backend(QObject *parent) : QObject(parent) {
@@ -87,6 +89,9 @@ Backend::Backend(QObject *parent) : QObject(parent) {
             return;
         }
 
+        if (m_phase == 2)
+            cleanupRootScriptFile();
+
         if (m_phase == 2 && (exitCode == 126 || exitCode == 127)) {
             for (const QString &id : m_pendingRootIds) {
                 const int idx = findTaskIndex(id);
@@ -104,6 +109,8 @@ Backend::Backend(QObject *parent) : QObject(parent) {
 
         if (m_phase == 1 && !m_pendingRootIds.isEmpty()) {
             runNextPhase();
+        } else if (m_phase == 2 && m_runPostUpdate) {
+            runPostUpdatePhase();
         } else {
             finishMaintenance(false);
         }
@@ -117,6 +124,7 @@ Backend::~Backend() {
             proc->waitForFinished(1000);
         }
     }
+    cleanupRootScriptFile();
 }
 
 void Backend::initTasks() {
@@ -131,28 +139,28 @@ void Backend::initTasks() {
 }
 
 QString Backend::taskTitle(const QString &id) const {
-    if (id == "user_cache") return tr("User Caches & Old Tool Versions");
+    if (id == "user_cache") return tr("User & Browser Caches");
     if (id == "mise_update") return tr("Update mise Tools");
-    if (id == "sys_update") return tr("System & Firmware Updates");
+    if (id == "sys_update") return tr("System, AUR & Firmware Updates");
     if (id == "pkg_journal") return tr("Pacman Cache & Journal Cleanup");
     if (id == "snapshots") return tr("Prune Snapper Snapshots");
-    if (id == "trim_health") return tr("SSD TRIM & Health Check");
+    if (id == "trim_health") return tr("SSD TRIM & System Health");
     return id;
 }
 
 QString Backend::taskDescription(const QString &id) const {
     if (id == "user_cache")
-        return tr("Clear yay, mise, pip, and thumbnail caches; prune old Omarchy mise tool versions");
+        return tr("Clear Chrome, tracker3, Omarchy, yay, mise, pip, and thumbnail caches; prune old tool versions");
     if (id == "mise_update")
         return tr("Upgrade active mise-managed CLI tools to their latest releases");
     if (id == "sys_update")
-        return tr("Synchronize repositories, upgrade Arch/Omarchy packages, and check firmware");
+        return tr("Snapshot root, update keyrings, Omarchy/Arch & AUR packages, remove orphans, and check firmware");
     if (id == "pkg_journal")
-        return tr("Prune superseded and uninstalled pacman packages; vacuum systemd journal to 50 MB");
+        return tr("Clear pacman package cache and vacuum systemd journal (7 days / 50 MB)");
     if (id == "snapshots")
         return tr("Delete all Snapper snapshots except the latest and sync Limine boot entries");
     if (id == "trim_health")
-        return tr("Run fstrim on mounted SSDs and verify systemd service health");
+        return tr("Run SSD TRIM and verify Btrfs device stats, pacman database, and systemd units");
     return {};
 }
 
@@ -228,6 +236,10 @@ void Backend::appendLog(const QString &line) {
 }
 
 void Backend::processOutputLine(const QString &line) {
+    if (line == "@@REBOOT_REQUIRED") {
+        m_rebootRecommended = true;
+        return;
+    }
     if (line.startsWith("@@STEP:")) {
         const QStringList parts = line.split(':');
         if (parts.size() >= 3) {
@@ -265,7 +277,17 @@ official=$(checkupdates 2>/dev/null | wc -l || echo 0)
 aur=$(yay -Qua 2>/dev/null | wc -l || echo 0)
 echo "UPDATES=$((official + aur))"
 cache_bytes=0
-for p in "$HOME/.cache/yay" "$HOME/.cache/mise" "/var/cache/pacman/pkg" "$HOME/.cache/thumbnails" "$HOME/.cache/pip"; do
+for p in \
+  "$HOME/.cache/google-chrome/Default/Cache" \
+  "$HOME/.cache/google-chrome/Default/Code Cache" \
+  "$HOME/.cache/google-chrome-headless" \
+  "$HOME/.cache/tracker3" \
+  "$HOME/.cache/omarchy/image-selector" \
+  "$HOME/.cache/yay" \
+  "$HOME/.cache/mise" \
+  "$HOME/.cache/thumbnails" \
+  "$HOME/.cache/pip" \
+  "/var/cache/pacman/pkg"; do
   if [ -d "$p" ]; then
     sz=$(du -sb "$p" 2>/dev/null | awk '{print $1}')
     cache_bytes=$((cache_bytes + ${sz:-0}))
@@ -342,10 +364,31 @@ QString Backend::buildUserScript(const QStringList &taskIds) {
     if (taskIds.contains("user_cache")) {
         script += R"sh(
 echo "@@STEP:user_cache:START"
+# Clean Chrome disk and code caches without touching ~/.config/google-chrome profiles or sessions.
+rm -rf "$HOME/.cache/google-chrome/Default/Cache"/* \
+       "$HOME/.cache/google-chrome/Default/Code Cache"/* \
+       "$HOME/.cache/google-chrome-headless"/* 2>/dev/null || true
+# If no visible Chrome windows are open, quietly restart hidden keep-alive Chrome so unlinked cache FDs release.
+if command -v omarchy-restart-browser >/dev/null 2>&1; then
+  chrome_windows=0
+  if command -v hyprctl >/dev/null 2>&1; then
+    chrome_windows=$(hyprctl clients -j 2>/dev/null | grep -ic '"class": *"google-chrome' || true)
+  fi
+  if [ "${chrome_windows:-0}" -eq 0 ]; then
+    omarchy-restart-browser --quiet 2>/dev/null || true
+  fi
+fi
+# Clean tracker3, Omarchy image-selector thumbnails, stale keybinding temp files, thumbnails, pip, and yay caches.
+rm -rf "$HOME/.cache/tracker3"/* \
+       "$HOME/.cache/omarchy/image-selector"/* \
+       "$HOME/.cache/thumbnails"/* \
+       "$HOME/.cache/pip"/* 2>/dev/null || true
+if [ -d "$HOME/.cache/omarchy" ]; then
+  find "$HOME/.cache/omarchy" -maxdepth 1 -type f -name 'keybindings.*' ! -name '*.records' -delete 2>/dev/null || true
+fi
 if [ -d "$HOME/.cache/yay" ]; then
   find "$HOME/.cache/yay" -mindepth 1 -maxdepth 1 -type d -exec rm -rf {} + 2>/dev/null || true
 fi
-rm -rf "$HOME/.cache/thumbnails"/* "$HOME/.cache/pip"/* 2>/dev/null || true
 if command -v mise >/dev/null 2>&1; then
   mise cache clear 2>&1 || true
   # Only prune tools managed by Omarchy's default toolset so personal tools (like java) stay intact.
@@ -385,12 +428,45 @@ QString Backend::buildRootScript(const QStringList &taskIds) {
     if (taskIds.contains("sys_update")) {
         script += R"sh(
 echo "@@STEP:sys_update:START"
-if pacman -Syu --noconfirm 2>&1; then
+# Take a fresh pre-update snapshot before upgrading packages, matching omarchy-update.
+if command -v snapper >/dev/null 2>&1; then
+  if snapper --csvout list-configs 2>/dev/null | awk -F, 'NR>1 {print $1}' | grep -qx 'root'; then
+    desc="$(/usr/share/omarchy/bin/omarchy-version 2>/dev/null || echo systemop)"
+    new_snap="$(snapper -c root create -c number -d "$desc" -p 2>&1 || true)"
+    [ -n "$new_snap" ] && echo "Created pre-update snapshot #$new_snap ($desc)"
+  fi
+fi
+
+# Refresh keyrings first and verify Omarchy's signing key before the full transaction.
+keyrings=(archlinux-keyring)
+if pacman -Qq omarchy-keyring >/dev/null 2>&1; then
+  keyrings=(omarchy-keyring archlinux-keyring)
+fi
+pacman -Sy --needed --noconfirm "${keyrings[@]}" 2>&1 || true
+if pacman -Qq omarchy-keyring >/dev/null 2>&1; then
+  pacman-key --list-keys 40DFB630FF42BCFFB047046CF0134EE680CAC571 >/dev/null 2>&1 || true
+fi
+
+# Run the full system upgrade through Omarchy's shielded transaction convention.
+scope=()
+if [ -d /run/systemd/system ] && [ ! -L /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
+  scope=(systemd-run --scope --quiet --collect)
+fi
+if env OMARCHY_UPDATE_PACMAN=1 "${scope[@]}" pacman -Syu --noconfirm --overwrite '/usr/share/omarchy/*' 2>&1; then
+  # Clean up any orphaned packages left behind after updates.
+  mapfile -t orphans < <(pacman -Qdtq 2>/dev/null || true)
+  orphan_note=""
+  if [ "${#orphans[@]}" -gt 0 ]; then
+    echo "Removing orphan packages: ${orphans[*]}"
+    if pacman -Rns --noconfirm "${orphans[@]}" 2>&1; then
+      orphan_note=" · ${#orphans[@]} orphan(s) removed"
+    fi
+  fi
   if command -v fwupdmgr >/dev/null 2>&1; then
     fwupdmgr refresh --force 2>&1 || true
     fwupdmgr get-updates --no-unreported-check 2>&1 || true
   fi
-  echo "@@STEP:sys_update:DONE:System up to date"
+  echo "@@STEP:sys_update:DONE:System up to date${orphan_note}"
 else
   echo "@@STEP:sys_update:ERROR:pacman upgrade failed"
 fi
@@ -400,11 +476,14 @@ fi
         script += R"sh(
 echo "@@STEP:pkg_journal:START"
 if command -v paccache >/dev/null 2>&1; then
-  paccache -rk2 2>&1 || true
+  paccache -rk0 2>&1 || true
   paccache -ruk0 2>&1 || true
 fi
-journalctl --vacuum-size=50M 2>&1 || true
-echo "@@STEP:pkg_journal:DONE:Cache & journal trimmed"
+if [ -d /var/cache/pacman/pkg ]; then
+  find /var/cache/pacman/pkg -maxdepth 1 -type d -name 'download-*' -exec rm -rf {} + 2>/dev/null || true
+fi
+journalctl --vacuum-time=7d --vacuum-size=50M 2>&1 || true
+echo "@@STEP:pkg_journal:DONE:Cache & journal cleared"
 )sh";
     }
     if (taskIds.contains("snapshots")) {
@@ -413,16 +492,24 @@ echo "@@STEP:snapshots:START"
 if command -v snapper >/dev/null 2>&1; then
   deleted_total=0
   kept_label=""
+  booted_snap="$(sed -n 's#.*rootflags=[^ ]*subvol=[^ ,]*/\.snapshots/\([0-9]*\)/snapshot.*#\1#p' /proc/cmdline 2>/dev/null || true)"
   mapfile -t CONFIGS < <(snapper --csvout list-configs 2>/dev/null | awk -F, 'NR>1 {print $1}')
   for cfg in "${CONFIGS[@]}"; do
-    mapfile -t IDS < <(snapper -c "$cfg" list --csvout --columns number 2>/dev/null | awk 'NR>1 && $1+0 > 0 {print $1}' | sort -n)
+    mapfile -t IDS < <(snapper --csvout -c "$cfg" list --columns number 2>/dev/null | awk -F, 'NR>1 && $1 ~ /^[0-9]+$/ && ($1+0) > 0 {print $1}' | sort -n)
     count=${#IDS[@]}
     if [ "$count" -gt 1 ]; then
       latest="${IDS[$((count-1))]}"
-      to_delete=("${IDS[@]:0:$((count-1))}")
-      echo "Config $cfg: keeping #$latest, deleting ${to_delete[*]}"
-      snapper -c "$cfg" delete --sync "${to_delete[@]}" 2>&1 || true
-      deleted_total=$((deleted_total + ${#to_delete[@]}))
+      to_delete=()
+      for id in "${IDS[@]:0:$((count-1))}"; do
+        if [ "$id" != "$latest" ] && [ "$id" != "$booted_snap" ] && [ "$id" != "0" ]; then
+          to_delete+=("$id")
+        fi
+      done
+      if [ "${#to_delete[@]}" -gt 0 ]; then
+        echo "Config $cfg: keeping #$latest, deleting ${to_delete[*]}"
+        snapper -c "$cfg" delete --sync "${to_delete[@]}" 2>&1 || true
+        deleted_total=$((deleted_total + ${#to_delete[@]}))
+      fi
       kept_label="#$latest"
     elif [ "$count" -eq 1 ]; then
       kept_label="#${IDS[0]}"
@@ -449,15 +536,55 @@ echo "@@STEP:trim_health:START"
 if command -v fstrim >/dev/null 2>&1; then
   fstrim -av 2>&1 || true
 fi
+warnings=()
+if command -v btrfs >/dev/null 2>&1 && findmnt -n -o FSTYPE / 2>/dev/null | grep -qx 'btrfs'; then
+  btrfs_out="$(btrfs device stats / 2>&1 || true)"
+  echo "$btrfs_out"
+  if echo "$btrfs_out" | awk '{if ($NF+0 > 0) bad=1} END {exit !bad}'; then
+    warnings+=("Btrfs I/O errors")
+  fi
+fi
+if ! pacman -Dk 2>&1; then
+  warnings+=("pacman DB errors")
+fi
 failed=$(systemctl --failed --no-legend --no-pager 2>/dev/null | wc -l || echo 0)
-if [ "$failed" -eq 0 ]; then
-  echo "@@STEP:trim_health:DONE:SSD trimmed, 0 failed units"
+if [ "$failed" -gt 0 ]; then
+  warnings+=("$failed failed unit(s)")
+fi
+if [ "${#warnings[@]}" -eq 0 ]; then
+  echo "@@STEP:trim_health:DONE:TRIM, Btrfs, DB & services OK"
 else
-  echo "@@STEP:trim_health:WARN:$failed failed systemd unit(s)"
+  IFS=', '; echo "@@STEP:trim_health:WARN:${warnings[*]}"
 fi
 )sh";
     }
     return script;
+}
+
+QString Backend::buildPostUpdateScript() {
+    return R"sh(set -u
+# Run post-update user steps: AUR updates, pending Omarchy migrations, bar badge clear, and reboot check.
+unset GOROOT GOBIN
+if command -v yay >/dev/null 2>&1 && pacman -Qem >/dev/null 2>&1; then
+  if yay -Qua >/dev/null 2>&1; then
+    echo "Updating AUR packages..."
+    yay -Sua --noconfirm --cleanafter --sudo pkexec --ignore gcc14,gcc14-libs 2>&1 || true
+  fi
+fi
+if command -v omarchy-migrate >/dev/null 2>&1; then
+  if omarchy-migrate --pending >/dev/null 2>&1; then
+    echo "Running pending Omarchy migrations..."
+    omarchy-migrate 2>&1 || true
+  fi
+fi
+if command -v omarchy-shell >/dev/null 2>&1; then
+  omarchy-shell -q omarchy.system-update clear 2>/dev/null || true
+fi
+running_kernel="$(uname -r)"
+if [ ! -f "/usr/lib/modules/$running_kernel/modules.builtin" ] || [ -f "$HOME/.local/state/omarchy/reboot-required" ]; then
+  echo "@@REBOOT_REQUIRED"
+fi
+)sh";
 }
 
 void Backend::startMaintenance() {
@@ -466,6 +593,8 @@ void Backend::startMaintenance() {
 
     m_running = true;
     m_cancelled = false;
+    m_rebootRecommended = false;
+    m_runPostUpdate = false;
     m_phase = 0;
     m_progress = 0.0;
     m_outputBuffer.clear();
@@ -479,10 +608,13 @@ void Backend::startMaintenance() {
         if (t.enabled) {
             t.status = "idle";
             t.detail.clear();
-            if (t.requiresRoot)
+            if (t.requiresRoot) {
                 m_pendingRootIds.append(t.id);
-            else
+                if (t.id == "sys_update")
+                    m_runPostUpdate = true;
+            } else {
                 userIds.append(t.id);
+            }
         } else {
             t.status = "skipped";
             t.detail.clear();
@@ -505,6 +637,13 @@ void Backend::startMaintenance() {
     }
 }
 
+void Backend::cleanupRootScriptFile() {
+    if (!m_rootScriptPath.isEmpty()) {
+        QFile::remove(m_rootScriptPath);
+        m_rootScriptPath.clear();
+    }
+}
+
 void Backend::runNextPhase() {
     if (m_pendingRootIds.isEmpty()) {
         finishMaintenance(false);
@@ -519,10 +658,42 @@ void Backend::runNextPhase() {
         return;
     }
 
+    cleanupRootScriptFile();
+    QTemporaryFile tempFile(QDir::tempPath() + "/systemop-maintenance-XXXXXX.sh");
+    tempFile.setAutoRemove(false);
+    if (!tempFile.open()) {
+        for (const QString &id : m_pendingRootIds)
+            setTaskState(id, "error", tr("Failed to create temporary script"));
+        finishMaintenance(false, tr("Could not create temporary maintenance script."));
+        return;
+    }
+    tempFile.write(buildRootScript(m_pendingRootIds).toUtf8());
+    tempFile.flush();
+    m_rootScriptPath = tempFile.fileName();
+    tempFile.close();
+
+    // Register a human-readable reason for Omarchy's Polkit password dialog
+    // so the prompt explains why SystemOP needs elevated privileges.
+    const QString omarchyShell = QStandardPaths::findExecutable("omarchy-shell");
+    if (!omarchyShell.isEmpty()) {
+        QProcess::execute(omarchyShell, {
+            "-q", "omarchy.polkit", "expect",
+            QString("/bin/bash %1").arg(m_rootScriptPath),
+            tr("SystemOP needs administrator access to run system maintenance")
+        });
+    }
+
     m_phase = 2;
     m_statusMessage = tr("Waiting for administrator authentication...");
     emit statusChanged();
-    m_workerProcess.start(pkexec, {"/bin/bash", "-c", buildRootScript(m_pendingRootIds)});
+    m_workerProcess.start(pkexec, {"/bin/bash", m_rootScriptPath});
+}
+
+void Backend::runPostUpdatePhase() {
+    m_phase = 3;
+    m_statusMessage = tr("Finalizing AUR, migrations, and status checks...");
+    emit statusChanged();
+    m_workerProcess.start("/bin/bash", {"-c", buildPostUpdateScript()});
 }
 
 void Backend::cancelMaintenance() {
@@ -536,11 +707,13 @@ void Backend::cancelMaintenance() {
         if (!m_workerProcess.waitForFinished(1500))
             m_workerProcess.kill();
     }
+    cleanupRootScriptFile();
 }
 
 void Backend::finishMaintenance(bool cancelled, const QString &errorMsg) {
     m_running = false;
     m_phase = 0;
+    cleanupRootScriptFile();
 
     if (cancelled) {
         for (auto &t : m_tasks)
@@ -554,7 +727,12 @@ void Backend::finishMaintenance(bool cancelled, const QString &errorMsg) {
         for (const auto &t : m_tasks)
             if (t.status == "error")
                 anyError = true;
-        m_statusMessage = anyError ? tr("Maintenance finished with errors.") : tr("System is clean and up to date.");
+        if (anyError)
+            m_statusMessage = tr("Maintenance finished with errors.");
+        else if (m_rebootRecommended)
+            m_statusMessage = tr("System is clean and up to date. Reboot recommended.");
+        else
+            m_statusMessage = tr("System is clean and up to date.");
     }
 
     emit runningChanged();

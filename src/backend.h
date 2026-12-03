@@ -65,6 +65,7 @@ public:
     static QString formatBytes(qint64 bytes);
     static QString buildUserScript(const QStringList &taskIds);
     static QString buildRootScript(const QStringList &taskIds);
+    static QString buildPostUpdateScript();
 
 signals:
     void tasksChanged();
@@ -92,17 +93,22 @@ private:
     void processOutputLine(const QString &line);
     void updateProgress();
     void runNextPhase();
+    void runPostUpdatePhase();
+    void cleanupRootScriptFile();
     void finishMaintenance(bool cancelled, const QString &errorMsg = {});
 
     QList<TaskItem> m_tasks;
     QProcess m_statsProcess;
     QProcess m_workerProcess;
     QString m_outputBuffer;
+    QString m_rootScriptPath;
 
     bool m_scanning = false;
     bool m_running = false;
     bool m_cancelled = false;
-    int m_phase = 0; // 0 = none, 1 = user tasks, 2 = root tasks
+    bool m_rebootRecommended = false;
+    bool m_runPostUpdate = false;
+    int m_phase = 0; // 0 = none, 1 = user tasks, 2 = root tasks, 3 = post-update user tasks
     QStringList m_pendingRootIds;
     double m_progress = 0.0;
     QString m_statusMessage;

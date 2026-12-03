@@ -95,8 +95,8 @@ ApplicationWindow {
                 spacing: 12
 
                 Rectangle {
-                    width: 34
-                    height: 34
+                    implicitWidth: 34
+                    implicitHeight: 34
                     radius: Math.min(8, theme.radius)
                     color: theme.accent
 
@@ -221,7 +221,7 @@ ApplicationWindow {
 
                         Rectangle {
                             Layout.fillWidth: true
-                            height: 4
+                            implicitHeight: 4
                             radius: Math.min(2, theme.radius)
                             color: win.borderSubtle
 
@@ -426,8 +426,8 @@ ApplicationWindow {
 
                         // Key hint + checkbox
                         Rectangle {
-                            width: 22
-                            height: 22
+                            implicitWidth: 22
+                            implicitHeight: 22
                             radius: Math.min(4, theme.radius)
                             color: modelData.enabled ? theme.accent : "transparent"
                             border.color: modelData.enabled ? theme.accent : win.textMuted

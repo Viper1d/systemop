@@ -1,8 +1,25 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <rect width="64" height="64" rx="14" fill="#FFD60A"/>
-  <rect x="12" y="14" width="40" height="36" rx="5" fill="#141416"/>
-  <path d="M22 33 L28 39 L42 25" fill="none" stroke="#FFD60A" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
-  <circle cx="18" cy="20" r="2" fill="#FFD60A" opacity="0.6"/>
-  <circle cx="24" cy="20" r="2" fill="#FFD60A" opacity="0.6"/>
-  <rect x="38" y="18.5" width="8" height="3" rx="1.5" fill="#FFD60A" opacity="0.6"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <title>SystemOP</title>
+  <desc>A system maintenance window seen from the front: a dark panel with window controls, an accent status pill, and a bold checkmark, each piece with a hard shadow.</desc>
+  <defs>
+    <linearGradient id="main" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#7aa2f7"/>
+      <stop offset="1" stop-color="#8faef6"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(256 256) scale(1.2) translate(-256 -256)">
+    <!-- The window; one hard shadow, matching Omarchy's Papercraft style. -->
+    <rect x="76" y="92" width="360" height="328" rx="22" fill="#0e0e14" transform="translate(0 8)"/>
+    <rect x="76" y="92" width="360" height="328" rx="22" fill="#1a1b26" stroke="#414868" stroke-width="3"/>
+    <!-- Window chrome: subtle status dots and accent pill. -->
+    <circle cx="118" cy="134" r="10" fill="#414868"/>
+    <circle cx="150" cy="134" r="10" fill="#414868" opacity=".7"/>
+    <rect x="330" y="124" width="68" height="20" rx="10" fill="#0e0e14" transform="translate(0 5)"/>
+    <rect x="330" y="124" width="68" height="20" rx="10" fill="#bb9af7"/>
+    <rect x="346" y="130" width="36" height="8" rx="4" fill="#0e0e14" opacity=".3"/>
+    <rect x="79" y="168" width="354" height="3" fill="#414868" opacity=".55"/>
+    <!-- The maintenance checkmark. -->
+    <path d="M164 290L224 348L348 224" fill="none" stroke="#0e0e14" stroke-width="40" stroke-linecap="round" stroke-linejoin="round" transform="translate(0 8)"/>
+    <path d="M164 290L224 348L348 224" fill="none" stroke="url(#main)" stroke-width="40" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
 </svg>
