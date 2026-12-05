@@ -68,16 +68,26 @@ private slots:
         const QStringList sanitized = Backend::sanitizeSnapperConfigs({"root", "bad;rm", "home", "root"});
         QCOMPARE(sanitized, QStringList({"root", "home"}));
 
+        const QVariantList approved = Backend::sanitizeApprovedSnapshotPlan({
+            QVariantMap{{"config", "home"}, {"mode", "requires_root"}, {"deleteIds", QStringList{"1"}}},
+            QVariantMap{{"config", "root"}, {"mode", "readable"}, {"deleteIds", QStringList{"5", "bad", "3", "5"}}},
+        });
+        QCOMPARE(approved.size(), 1);
+        QCOMPARE(approved.first().toMap().value("config").toString(), QString("root"));
+        QCOMPARE(approved.first().toMap().value("deleteIds").toStringList(), QStringList({"3", "5"}));
+
         const QString planScript = Backend::buildSnapshotPlanScript({"root"});
         QVERIFY(planScript.contains("SELECTED_CONFIGS=('root')"));
         QVERIFY(planScript.contains("--columns number,cleanup,userdata"));
         QVERIFY(planScript.contains("important=yes"));
+        QVERIFY(!planScript.contains("delete"));
 
-        const QString rootScript = Backend::buildRootScript({"snapshots", "trim_health"}, {"root"});
+        const QString rootScript = Backend::buildRootScript({"snapshots", "trim_health"}, approved);
         QVERIFY(rootScript.contains("@@STEP:snapshots:START"));
         QVERIFY(rootScript.contains("@@STEP:trim_health:START"));
         QVERIFY(!rootScript.contains("@@STEP:sys_update:START"));
-        QVERIFY(rootScript.contains("SELECTED_CONFIGS=('root')"));
+        QVERIFY(rootScript.contains("APPROVED_ENTRIES=('root:3,5')"));
+        QVERIFY(rootScript.contains("@@SNAPSHOT_PLAN_CHANGED"));
         QVERIFY(rootScript.contains("snapper --csvout -c \"$cfg\" list --columns number,cleanup,userdata"));
         QVERIFY(rootScript.contains("important=yes"));
         QVERIFY(rootScript.contains("if snapper -c \"$cfg\" delete --sync \"$id\""));

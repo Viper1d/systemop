@@ -607,9 +607,30 @@ ApplicationWindow {
                     }
 
                     Text {
+                        visible: backend.snapshotPlanChangedNotice
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: qsTr("The snapshot list changed before deletion. No snapshots were deleted — please review and confirm the updated plan.")
+                        font.pixelSize: 11
+                        font.bold: true
+                        color: win.statusRed
+                    }
+
+                    Text {
+                        visible: backend.snapshotPlanAuthCancelled
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: qsTr("Read-only preview authentication was cancelled. Preview is required before deletion.")
+                        font.pixelSize: 11
+                        color: win.statusRed
+                    }
+
+                    Text {
                         visible: backend.loadingSnapshotPlan
                         Layout.fillWidth: true
-                        text: qsTr("Inspecting selected Snapper configurations...")
+                        text: backend.snapshotPlanPrivilegedRun
+                              ? qsTr("Loading read-only administrator preview...")
+                              : qsTr("Inspecting selected Snapper configurations...")
                         font.pixelSize: 11
                         color: win.textMuted
                     }
@@ -652,7 +673,7 @@ ApplicationWindow {
                                     }
                                     return qsTr("%1: nothing to prune (%2 preserved)").arg(label).arg(modelData.preserveCount)
                                 }
-                                return qsTr("%1: snapshot list requires admin access — retention filter will be applied after authorization").arg(label)
+                                return qsTr("%1: requires read-only admin preview before deletion can be confirmed").arg(label)
                             }
                         }
                     }
@@ -668,9 +689,20 @@ ApplicationWindow {
                         }
 
                         Button {
-                            text: qsTr("Confirm & Authorize")
+                            visible: !backend.loadingSnapshotPlan && (backend.snapshotPlanNeedsPrivilege || backend.snapshotPlanAuthCancelled) && backend.selectedSnapperConfigs.length > 0 && !backend.snapshotPlanSnapperMissing
+                            text: qsTr("Load Preview (Admin)")
                             highlighted: true
-                            enabled: !backend.loadingSnapshotPlan && backend.selectedSnapperConfigs.length > 0 && !backend.snapshotPlanSnapperMissing
+                            font.pixelSize: 12
+                            font.bold: true
+                            Material.background: theme.accent
+                            Material.foreground: theme.accentForeground
+                            onClicked: backend.requestPrivilegedSnapshotPlan()
+                        }
+
+                        Button {
+                            text: qsTr("Confirm & Delete")
+                            highlighted: backend.snapshotPlanReady
+                            enabled: backend.snapshotPlanReady
                             font.pixelSize: 12
                             font.bold: true
                             Material.background: theme.accent

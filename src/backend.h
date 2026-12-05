@@ -14,6 +14,11 @@ class Backend : public QObject {
     Q_PROPERTY(bool confirmingSnapshots READ confirmingSnapshots NOTIFY snapshotPlanChanged)
     Q_PROPERTY(bool loadingSnapshotPlan READ loadingSnapshotPlan NOTIFY snapshotPlanChanged)
     Q_PROPERTY(bool snapshotPlanSnapperMissing READ snapshotPlanSnapperMissing NOTIFY snapshotPlanChanged)
+    Q_PROPERTY(bool snapshotPlanNeedsPrivilege READ snapshotPlanNeedsPrivilege NOTIFY snapshotPlanChanged)
+    Q_PROPERTY(bool snapshotPlanReady READ snapshotPlanReady NOTIFY snapshotPlanChanged)
+    Q_PROPERTY(bool snapshotPlanPrivilegedRun READ snapshotPlanPrivilegedRun NOTIFY snapshotPlanChanged)
+    Q_PROPERTY(bool snapshotPlanAuthCancelled READ snapshotPlanAuthCancelled NOTIFY snapshotPlanChanged)
+    Q_PROPERTY(bool snapshotPlanChangedNotice READ snapshotPlanChangedNotice NOTIFY snapshotPlanChanged)
     Q_PROPERTY(QVariantList snapshotPlanEntries READ snapshotPlanEntries NOTIFY snapshotPlanChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY statsChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
@@ -45,6 +50,11 @@ public:
     bool confirmingSnapshots() const { return m_confirmingSnapshots; }
     bool loadingSnapshotPlan() const { return m_loadingSnapshotPlan; }
     bool snapshotPlanSnapperMissing() const { return m_snapshotPlanSnapperMissing; }
+    bool snapshotPlanNeedsPrivilege() const;
+    bool snapshotPlanReady() const;
+    bool snapshotPlanPrivilegedRun() const { return m_snapshotPlanPrivilegedRun; }
+    bool snapshotPlanAuthCancelled() const { return m_snapshotPlanAuthCancelled; }
+    bool snapshotPlanChangedNotice() const { return m_snapshotPlanChangedNotice; }
     QVariantList snapshotPlanEntries() const { return m_snapshotPlanEntries; }
     bool scanning() const { return m_scanning; }
     bool running() const { return m_running; }
@@ -70,6 +80,7 @@ public:
     Q_INVOKABLE void toggleTask(int index);
     Q_INVOKABLE void toggleAllTasks();
     Q_INVOKABLE void toggleSnapperConfig(const QString &name);
+    Q_INVOKABLE void requestPrivilegedSnapshotPlan();
     Q_INVOKABLE void confirmSnapshotPlan();
     Q_INVOKABLE void cancelSnapshotPlan();
     Q_INVOKABLE void startMaintenance();
@@ -79,9 +90,10 @@ public:
 
     static QString formatBytes(qint64 bytes);
     static QStringList sanitizeSnapperConfigs(const QStringList &configs);
+    static QVariantList sanitizeApprovedSnapshotPlan(const QVariantList &entries);
     static QString buildSnapshotPlanScript(const QStringList &selectedConfigs);
     static QString buildUserScript(const QStringList &taskIds);
-    static QString buildRootScript(const QStringList &taskIds, const QStringList &selectedSnapshotConfigs = {});
+    static QString buildRootScript(const QStringList &taskIds, const QVariantList &approvedSnapshotPlan = {});
     static QString buildPostUpdateScript();
 
 signals:
@@ -110,7 +122,8 @@ private:
 
     void initTasks();
     bool isSnapshotTaskEnabled() const;
-    void requestSnapshotPlan();
+    void requestSnapshotPlan(bool keepChangedNotice = false);
+    void cleanupPlanScriptFile();
     void executeMaintenance();
     QString taskTitle(const QString &id) const;
     QString taskDescription(const QString &id) const;
@@ -130,11 +143,16 @@ private:
     bool m_confirmingSnapshots = false;
     bool m_loadingSnapshotPlan = false;
     bool m_snapshotPlanSnapperMissing = false;
+    bool m_snapshotPlanPrivilegedRun = false;
+    bool m_snapshotPlanAuthCancelled = false;
+    bool m_snapshotPlanChangedNotice = false;
     QVariantList m_snapshotPlanEntries;
+    QVariantList m_approvedSnapshotPlan;
     QProcess m_statsProcess;
     QProcess m_planProcess;
     QProcess m_workerProcess;
     QString m_outputBuffer;
+    QString m_planScriptPath;
     QString m_rootScriptPath;
 
     bool m_scanning = false;

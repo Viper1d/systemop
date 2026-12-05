@@ -75,11 +75,16 @@
   "Snapshot Cleanup Plan — Review Before Authorization": "Rensningsplan för snapshots — granska före godkännande",
   "Only older automatic (number/timeline) snapshots in the selected configs will be deleted. Manual snapshots (no cleanup algorithm), important=yes, booted snapshot, and the latest automatic snapshot are always preserved.": "Endast äldre automatiska (number/timeline) snapshots i valda konfigurationer tas bort. Manuella snapshots (utan cleanup-algoritm), important=yes, startad snapshot och senaste automatiska snapshot behålls alltid.",
   "Inspecting selected Snapper configurations...": "Kontrollerar valda Snapper-konfigurationer...",
+  "Loading read-only administrator preview...": "Läser in skrivskyddad förhandsgranskning som administratör...",
+  "The snapshot list changed before deletion. No snapshots were deleted — please review and confirm the updated plan.": "Snapshot-listan ändrades före borttagning. Inga snapshots raderades — granska och bekräfta den uppdaterade planen.",
+  "Read-only preview authentication was cancelled. Preview is required before deletion.": "Autentisering för förhandsgranskning avbröts. Förhandsgranskning krävs före borttagning.",
+  "SystemOP needs read-only administrator access to preview Snapper snapshots": "SystemOP behöver skrivskyddad administratörsbehörighet för att förhandsgranska Snapper-snapshots",
   "Select at least one Snapper configuration above before continuing.": "Välj minst en Snapper-konfiguration ovan innan du fortsätter.",
   "Snapper is not installed on this system.": "Snapper är inte installerat på detta system.",
   "%1: prune %2 (preserve %3)": "%1: rensa %2 (behåller %3)",
   "%1: nothing to prune (%2 preserved)": "%1: inget att rensa (%2 behålls)",
-  "%1: snapshot list requires admin access — retention filter will be applied after authorization": "%1: snapshot-listan kräver administratörsbehörighet — behållningsfiltret tillämpas efter godkännande",
+  "%1: requires read-only admin preview before deletion can be confirmed": "%1: kräver skrivskyddad administratörsförhandsgranskning innan borttagning kan bekräftas",
+  "Load Preview (Admin)": "Läs in förhandsgranskning (Admin)",
   "Cancel": "Avbryt",
-  "Confirm & Authorize": "Bekräfta och godkänn"
+  "Confirm & Delete": "Bekräfta och radera"
 }
