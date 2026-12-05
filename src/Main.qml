@@ -72,6 +72,7 @@ ApplicationWindow {
         context: Qt.ApplicationShortcut
         onActivated: {
             if (win.quitConfirmVisible) win.quitConfirmVisible = false
+            else if (backend.confirmingSnapshots) backend.cancelSnapshotPlan()
             else if (win.helpVisible) win.helpVisible = false
             else if (win.logVisible) win.logVisible = false
         }
@@ -400,7 +401,7 @@ ApplicationWindow {
                 delegate: Rectangle {
                     id: rowRect
                     width: taskList.width
-                    height: 62
+                    height: Math.max(62, taskRowLayout.implicitHeight + 18)
                     color: rowArea.containsMouse && !backend.running ? win.bgElevated : win.bgSurface
                     border.color: modelData.status === "running"
                                   ? theme.accent
@@ -419,7 +420,10 @@ ApplicationWindow {
                     }
 
                     RowLayout {
-                        anchors.fill: parent
+                        id: taskRowLayout
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.verticalCenter: parent.verticalCenter
                         anchors.leftMargin: 14
                         anchors.rightMargin: 14
                         spacing: 12
@@ -481,6 +485,65 @@ ApplicationWindow {
                                 elide: Text.ElideRight
                                 Layout.fillWidth: true
                             }
+
+                            Flow {
+                                visible: modelData.id === "snapshots" && modelData.enabled
+                                Layout.fillWidth: true
+                                Layout.topMargin: 4
+                                spacing: 6
+
+                                Text {
+                                    text: qsTr("Configs:")
+                                    font.pixelSize: 11
+                                    color: win.textMuted
+                                    height: 22
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+
+                                Repeater {
+                                    model: backend.snapperConfigs
+
+                                    Rectangle {
+                                        id: cfgPill
+                                        required property var modelData
+                                        height: 22
+                                        width: cfgPillText.implicitWidth + 14
+                                        radius: Math.min(4, theme.radius)
+                                        color: modelData.selected ? Qt.rgba(theme.accent.r, theme.accent.g, theme.accent.b, 0.20) : "#1d1d22"
+                                        border.width: 1
+                                        border.color: modelData.selected ? theme.accent : win.borderSubtle
+
+                                        Text {
+                                            id: cfgPillText
+                                            anchors.centerIn: parent
+                                            text: (cfgPill.modelData.selected ? "✓ " : "") + cfgPill.modelData.name
+                                                  + (cfgPill.modelData.subvolume.length > 0 ? " (" + cfgPill.modelData.subvolume + ")" : "")
+                                            font.pixelSize: 11
+                                            font.bold: cfgPill.modelData.selected
+                                            color: cfgPill.modelData.selected ? theme.accent : win.textMuted
+                                        }
+
+                                        MouseArea {
+                                            anchors.fill: parent
+                                            enabled: !backend.running
+                                            cursorShape: Qt.PointingHandCursor
+                                            onClicked: function(mouse) {
+                                                mouse.accepted = true
+                                                backend.toggleSnapperConfig(cfgPill.modelData.name)
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Text {
+                                    visible: backend.snapperConfigs.length === 0
+                                    text: qsTr("No Snapper configs found")
+                                    font.pixelSize: 11
+                                    color: win.statusAmber
+                                    height: 22
+                                    verticalAlignment: Text.AlignVCenter
+                                }
+                            }
                         }
 
                         // Status pill / detail
@@ -504,6 +567,115 @@ ApplicationWindow {
                                      : modelData.status === "error" ? win.statusRed
                                      : theme.accent
                             }
+                        }
+                    }
+                }
+            }
+
+            // Pre-authorization snapshot cleanup plan review
+            Rectangle {
+                visible: backend.confirmingSnapshots && !backend.running
+                Layout.fillWidth: true
+                Layout.preferredHeight: planBox.implicitHeight + 20
+                color: "#1b1710"
+                border.color: win.statusAmber
+                border.width: 1
+                radius: theme.radius
+
+                ColumnLayout {
+                    id: planBox
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 10
+                    spacing: 6
+
+                    Text {
+                        Layout.fillWidth: true
+                        text: qsTr("Snapshot Cleanup Plan — Review Before Authorization")
+                        font.pixelSize: 13
+                        font.bold: true
+                        color: win.statusAmber
+                    }
+
+                    Text {
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: qsTr("Only older automatic (number/timeline) snapshots in the selected configs will be deleted. Manual snapshots (no cleanup algorithm), important=yes, booted snapshot, and the latest automatic snapshot are always preserved.")
+                        font.pixelSize: 11
+                        color: win.textMuted
+                    }
+
+                    Text {
+                        visible: backend.loadingSnapshotPlan
+                        Layout.fillWidth: true
+                        text: qsTr("Inspecting selected Snapper configurations...")
+                        font.pixelSize: 11
+                        color: win.textMuted
+                    }
+
+                    Text {
+                        visible: !backend.loadingSnapshotPlan && backend.selectedSnapperConfigs.length === 0
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: qsTr("Select at least one Snapper configuration above before continuing.")
+                        font.pixelSize: 11
+                        color: win.statusRed
+                    }
+
+                    Text {
+                        visible: !backend.loadingSnapshotPlan && backend.snapshotPlanSnapperMissing
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: qsTr("Snapper is not installed on this system.")
+                        font.pixelSize: 11
+                        color: win.statusRed
+                    }
+
+                    Repeater {
+                        model: backend.snapshotPlanEntries
+
+                        Text {
+                            required property var modelData
+                            Layout.fillWidth: true
+                            wrapMode: Text.WordWrap
+                            font.pixelSize: 11
+                            color: win.textPrimary
+                            text: {
+                                var label = modelData.config + (modelData.subvolume.length > 0 ? " (" + modelData.subvolume + ")" : "")
+                                if (modelData.mode === "readable") {
+                                    if (modelData.deleteIds.length > 0) {
+                                        var ids = []
+                                        for (var i = 0; i < modelData.deleteIds.length; i++)
+                                            ids.push("#" + modelData.deleteIds[i])
+                                        return qsTr("%1: prune %2 (preserve %3)").arg(label).arg(ids.join(", ")).arg(modelData.preserveCount)
+                                    }
+                                    return qsTr("%1: nothing to prune (%2 preserved)").arg(label).arg(modelData.preserveCount)
+                                }
+                                return qsTr("%1: snapshot list requires admin access — retention filter will be applied after authorization").arg(label)
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Item { Layout.fillWidth: true }
+
+                        Button {
+                            text: qsTr("Cancel")
+                            font.pixelSize: 12
+                            onClicked: backend.cancelSnapshotPlan()
+                        }
+
+                        Button {
+                            text: qsTr("Confirm & Authorize")
+                            highlighted: true
+                            enabled: !backend.loadingSnapshotPlan && backend.selectedSnapperConfigs.length > 0 && !backend.snapshotPlanSnapperMissing
+                            font.pixelSize: 12
+                            font.bold: true
+                            Material.background: theme.accent
+                            Material.foreground: theme.accentForeground
+                            onClicked: backend.confirmSnapshotPlan()
                         }
                     }
                 }

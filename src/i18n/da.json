@@ -47,7 +47,7 @@
   "Upgrade active mise-managed CLI tools to their latest releases": "Opgrader aktive mise-styrede CLI-værktøjer til nyeste version",
   "Snapshot root, update keyrings, Omarchy/Arch & AUR packages, remove orphans, and check firmware": "Tag snapshot, opdater nøgleringe, Omarchy/Arch- & AUR-pakker, fjern forældreløse pakker og tjek firmware",
   "Clear pacman package cache and vacuum systemd journal (7 days / 50 MB)": "Ryd hele pacman-cachen og begræns systemd-journal (7 dage / 50 MB)",
-  "Delete all Snapper snapshots except the latest and sync Limine boot entries": "Slet alle Snapper-snapshots undtagen det nyeste og synkroniser Limine-bootmenuen",
+  "Prune older automatic snapshots in selected configs (preserves manual, important, booted & latest)": "Ryd ældre automatiske snapshots i valgte konfigurationer (bevarer manuelle, vigtige, opstartet & nyeste)",
   "Run SSD TRIM and verify Btrfs device stats, pacman database, and systemd units": "Kør SSD-TRIM og kontroller Btrfs-status, pacman-database og systemd-tjenester",
   "Running...": "Kører...",
   "Completed": "Færdig",
@@ -69,5 +69,17 @@
   "Maintenance finished with errors.": "Vedligeholdelse afsluttet med fejl.",
   "System is clean and up to date. Reboot recommended.": "Systemet er ryddet og opdateret. Genstart anbefales.",
   "System is clean and up to date.": "Systemet er ryddet og opdateret.",
-  "%1 freed": "%1 frigjort"
+  "%1 freed": "%1 frigjort",
+  "Configs:": "Konfigurationer:",
+  "No Snapper configs found": "Ingen Snapper-konfigurationer fundet",
+  "Snapshot Cleanup Plan — Review Before Authorization": "Oprydningsplan for snapshots — gennemgå før godkendelse",
+  "Only older automatic (number/timeline) snapshots in the selected configs will be deleted. Manual snapshots (no cleanup algorithm), important=yes, booted snapshot, and the latest automatic snapshot are always preserved.": "Kun ældre automatiske (number/timeline) snapshots i de valgte konfigurationer slettes. Manuelle snapshots (uden cleanup-algoritme), important=yes, opstartet snapshot og det nyeste automatiske snapshot bevares altid.",
+  "Inspecting selected Snapper configurations...": "Undersøger valgte Snapper-konfigurationer...",
+  "Select at least one Snapper configuration above before continuing.": "Vælg mindst én Snapper-konfiguration ovenfor før du fortsætter.",
+  "Snapper is not installed on this system.": "Snapper er ikke installeret på dette system.",
+  "%1: prune %2 (preserve %3)": "%1: slet %2 (bevarer %3)",
+  "%1: nothing to prune (%2 preserved)": "%1: intet at slette (%2 bevares)",
+  "%1: snapshot list requires admin access — retention filter will be applied after authorization": "%1: snapshot-listen kræver administratoradgang — opbevaringsfilteret anvendes efter godkendelse",
+  "Cancel": "Annuller",
+  "Confirm & Authorize": "Bekræft og godkend"
 }

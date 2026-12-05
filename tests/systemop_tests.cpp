@@ -65,11 +65,22 @@ private slots:
         QVERIFY(updateScript.contains("paccache -rk0"));
         QVERIFY(updateScript.contains("--vacuum-time=7d --vacuum-size=50M"));
 
-        const QString rootScript = Backend::buildRootScript({"snapshots", "trim_health"});
+        const QStringList sanitized = Backend::sanitizeSnapperConfigs({"root", "bad;rm", "home", "root"});
+        QCOMPARE(sanitized, QStringList({"root", "home"}));
+
+        const QString planScript = Backend::buildSnapshotPlanScript({"root"});
+        QVERIFY(planScript.contains("SELECTED_CONFIGS=('root')"));
+        QVERIFY(planScript.contains("--columns number,cleanup,userdata"));
+        QVERIFY(planScript.contains("important=yes"));
+
+        const QString rootScript = Backend::buildRootScript({"snapshots", "trim_health"}, {"root"});
         QVERIFY(rootScript.contains("@@STEP:snapshots:START"));
         QVERIFY(rootScript.contains("@@STEP:trim_health:START"));
         QVERIFY(!rootScript.contains("@@STEP:sys_update:START"));
-        QVERIFY(rootScript.contains("snapper --csvout -c \"$cfg\" list --columns number"));
+        QVERIFY(rootScript.contains("SELECTED_CONFIGS=('root')"));
+        QVERIFY(rootScript.contains("snapper --csvout -c \"$cfg\" list --columns number,cleanup,userdata"));
+        QVERIFY(rootScript.contains("important=yes"));
+        QVERIFY(rootScript.contains("if snapper -c \"$cfg\" delete --sync \"$id\""));
         QVERIFY(rootScript.contains("limine-snapper-sync"));
         QVERIFY(rootScript.contains("btrfs device stats /"));
         QVERIFY(rootScript.contains("pacman -Dk"));

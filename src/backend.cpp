@@ -3,6 +3,8 @@
 #include <QDir>
 #include <QFile>
 #include <QLocale>
+#include <QRegularExpression>
+#include <QSet>
 #include <QStandardPaths>
 #include <QStorageInfo>
 #include <QTemporaryFile>
@@ -31,6 +33,30 @@ Backend::Backend(QObject *parent) : QObject(parent) {
                 m_failedUnits = val.toInt();
             else if (key == "ORPHANS")
                 m_orphanCount = val.toInt();
+            else if (key == "SNAPPER_CONFIGS") {
+                QList<SnapperConfigItem> parsed;
+                QSet<QString> availableNames;
+                static const QRegularExpression validName(QStringLiteral("^[A-Za-z0-9._-]+$"));
+                for (const QString &entry : val.split(';', Qt::SkipEmptyParts)) {
+                    const int colon = entry.indexOf(':');
+                    const QString name = (colon >= 0 ? entry.left(colon) : entry).trimmed();
+                    const QString subvol = (colon >= 0 ? entry.mid(colon + 1) : QString()).trimmed();
+                    if (validName.match(name).hasMatch() && !availableNames.contains(name)) {
+                        availableNames.insert(name);
+                        parsed.append({name, subvol});
+                    }
+                }
+                m_snapperConfigs = parsed;
+                QStringList kept;
+                for (const QString &sel : m_selectedSnapperConfigs) {
+                    if (availableNames.contains(sel))
+                        kept.append(sel);
+                }
+                if (kept.isEmpty() && availableNames.contains(QStringLiteral("root")))
+                    kept.append(QStringLiteral("root"));
+                m_selectedSnapperConfigs = kept;
+                emit snapperChanged();
+            }
         }
 
         // Read disk usage directly via QStorageInfo for fast, accurate numbers.
@@ -64,6 +90,57 @@ Backend::Backend(QObject *parent) : QObject(parent) {
 
         m_scanning = false;
         emit statsChanged();
+    });
+
+    connect(&m_planProcess, &QProcess::finished, this, [this](int, QProcess::ExitStatus) {
+        const QString out = QString::fromUtf8(m_planProcess.readAllStandardOutput());
+        QVariantList entries;
+        m_snapshotPlanSnapperMissing = false;
+        static const QRegularExpression validName(QStringLiteral("^[A-Za-z0-9._-]+$"));
+        static const QRegularExpression validId(QStringLiteral("^[0-9]+$"));
+        for (const QString &rawLine : out.split('\n', Qt::SkipEmptyParts)) {
+            const QString line = rawLine.trimmed();
+            if (line == "PLAN_ERROR=snapper_missing") {
+                m_snapshotPlanSnapperMissing = true;
+                continue;
+            }
+            if (!line.startsWith("PLAN_CFG="))
+                continue;
+            const QStringList parts = line.mid(9).split('|');
+            if (parts.size() < 2)
+                continue;
+            const QString cfg = parts[0].trimmed();
+            const QString mode = parts[1].trimmed();
+            if (!validName.match(cfg).hasMatch())
+                continue;
+            QVariantMap entry;
+            entry.insert("config", cfg);
+            entry.insert("mode", mode);
+            if (mode == "readable") {
+                QStringList delIds;
+                if (parts.size() > 2 && !parts[2].trimmed().isEmpty()) {
+                    for (const QString &id : parts[2].trimmed().split(',', Qt::SkipEmptyParts)) {
+                        if (validId.match(id.trimmed()).hasMatch())
+                            delIds.append(id.trimmed());
+                    }
+                }
+                entry.insert("deleteIds", delIds);
+                entry.insert("preserveCount", parts.size() > 3 ? parts[3].toInt() : 0);
+                entry.insert("manualCount", parts.size() > 4 ? parts[4].toInt() : 0);
+                entry.insert("latestAuto", parts.size() > 5 ? parts[5].trimmed() : QString());
+                entry.insert("subvolume", parts.size() > 6 ? parts[6].trimmed() : QString());
+            } else {
+                entry.insert("deleteIds", QStringList{});
+                entry.insert("preserveCount", 0);
+                entry.insert("manualCount", 0);
+                entry.insert("latestAuto", QString());
+                entry.insert("subvolume", parts.size() > 2 ? parts[2].trimmed() : QString());
+            }
+            entries.append(entry);
+        }
+        m_snapshotPlanEntries = entries;
+        m_loadingSnapshotPlan = false;
+        emit snapshotPlanChanged();
     });
 
     m_workerProcess.setProcessChannelMode(QProcess::MergedChannels);
@@ -118,7 +195,7 @@ Backend::Backend(QObject *parent) : QObject(parent) {
 }
 
 Backend::~Backend() {
-    for (QProcess *proc : {&m_statsProcess, &m_workerProcess}) {
+    for (QProcess *proc : {&m_statsProcess, &m_planProcess, &m_workerProcess}) {
         if (proc->state() != QProcess::NotRunning) {
             proc->kill();
             proc->waitForFinished(1000);
@@ -158,7 +235,7 @@ QString Backend::taskDescription(const QString &id) const {
     if (id == "pkg_journal")
         return tr("Clear pacman package cache and vacuum systemd journal (7 days / 50 MB)");
     if (id == "snapshots")
-        return tr("Delete all Snapper snapshots except the latest and sync Limine boot entries");
+        return tr("Prune older automatic snapshots in selected configs (preserves manual, important, booted & latest)");
     if (id == "trim_health")
         return tr("Run SSD TRIM and verify Btrfs device stats, pacman database, and systemd units");
     return {};
@@ -181,6 +258,24 @@ QVariantList Backend::tasks() const {
         list.append(map);
     }
     return list;
+}
+
+QVariantList Backend::snapperConfigs() const {
+    QVariantList list;
+    list.reserve(m_snapperConfigs.size());
+    for (const auto &c : m_snapperConfigs) {
+        QVariantMap map;
+        map.insert("name", c.name);
+        map.insert("subvolume", c.subvolume);
+        map.insert("selected", m_selectedSnapperConfigs.contains(c.name));
+        list.append(map);
+    }
+    return list;
+}
+
+bool Backend::isSnapshotTaskEnabled() const {
+    const int idx = findTaskIndex(QStringLiteral("snapshots"));
+    return idx >= 0 && m_tasks[idx].enabled;
 }
 
 bool Backend::hasSelectedTasks() const {
@@ -299,6 +394,12 @@ failed_usr=$(systemctl --user --failed --no-legend --no-pager 2>/dev/null | wc -
 echo "FAILED_UNITS=$((failed_sys + failed_usr))"
 orphans=$(pacman -Qdtq 2>/dev/null | wc -l || echo 0)
 echo "ORPHANS=$orphans"
+if command -v snapper >/dev/null 2>&1; then
+  snap_cfgs="$(snapper --csvout list-configs 2>/dev/null | awk -F, 'NR>1 && $1 ~ /^[A-Za-z0-9._-]+$/ {print $1 ":" $2}' | paste -sd ';' -)"
+  echo "SNAPPER_CONFIGS=${snap_cfgs}"
+else
+  echo "SNAPPER_CONFIGS="
+fi
 )sh";
 
     m_statsProcess.start("/bin/bash", {"-c", script});
@@ -311,6 +412,8 @@ void Backend::toggleTask(int index) {
     if (!m_tasks[index].enabled) {
         m_tasks[index].status = "idle";
         m_tasks[index].detail.clear();
+        if (m_tasks[index].id == "snapshots")
+            cancelSnapshotPlan();
     }
     emit tasksChanged();
 }
@@ -318,6 +421,7 @@ void Backend::toggleTask(int index) {
 void Backend::toggleAllTasks() {
     if (m_running)
         return;
+    cancelSnapshotPlan();
     bool allEnabled = true;
     for (const auto &t : m_tasks) {
         if (!t.enabled) {
@@ -331,6 +435,60 @@ void Backend::toggleAllTasks() {
         t.detail.clear();
     }
     emit tasksChanged();
+}
+
+void Backend::toggleSnapperConfig(const QString &name) {
+    if (m_running)
+        return;
+    static const QRegularExpression validName(QStringLiteral("^[A-Za-z0-9._-]+$"));
+    if (!validName.match(name).hasMatch())
+        return;
+    const int idx = m_selectedSnapperConfigs.indexOf(name);
+    if (idx == -1)
+        m_selectedSnapperConfigs.append(name);
+    else
+        m_selectedSnapperConfigs.removeAt(idx);
+    emit snapperChanged();
+    if (m_confirmingSnapshots)
+        requestSnapshotPlan();
+}
+
+void Backend::requestSnapshotPlan() {
+    m_confirmingSnapshots = true;
+    m_snapshotPlanEntries.clear();
+    m_snapshotPlanSnapperMissing = false;
+    if (m_planProcess.state() != QProcess::NotRunning) {
+        m_planProcess.kill();
+        m_planProcess.waitForFinished(500);
+    }
+    if (m_selectedSnapperConfigs.isEmpty()) {
+        m_loadingSnapshotPlan = false;
+        emit snapshotPlanChanged();
+        return;
+    }
+    m_loadingSnapshotPlan = true;
+    emit snapshotPlanChanged();
+    m_planProcess.start("/bin/bash", {"-c", buildSnapshotPlanScript(m_selectedSnapperConfigs)});
+}
+
+void Backend::cancelSnapshotPlan() {
+    const bool wasConfirming = m_confirmingSnapshots || m_loadingSnapshotPlan;
+    m_confirmingSnapshots = false;
+    m_loadingSnapshotPlan = false;
+    if (m_planProcess.state() != QProcess::NotRunning) {
+        m_planProcess.kill();
+        m_planProcess.waitForFinished(500);
+    }
+    if (wasConfirming)
+        emit snapshotPlanChanged();
+}
+
+void Backend::confirmSnapshotPlan() {
+    if (m_running || m_loadingSnapshotPlan || m_selectedSnapperConfigs.isEmpty() || m_snapshotPlanSnapperMissing)
+        return;
+    m_confirmingSnapshots = false;
+    emit snapshotPlanChanged();
+    executeMaintenance();
 }
 
 void Backend::clearLog() {
@@ -357,6 +515,84 @@ QString Backend::formatBytes(qint64 bytes) {
     if (bytes >= kb)
         return locale.toString(bytes / kb, 'f', 0) + " KB";
     return locale.toString(bytes) + " B";
+}
+
+QStringList Backend::sanitizeSnapperConfigs(const QStringList &configs) {
+    QStringList out;
+    QSet<QString> seen;
+    static const QRegularExpression validName(QStringLiteral("^[A-Za-z0-9._-]+$"));
+    for (const QString &raw : configs) {
+        const QString name = raw.trimmed();
+        if (validName.match(name).hasMatch() && !seen.contains(name)) {
+            seen.insert(name);
+            out.append(name);
+        }
+    }
+    return out;
+}
+
+QString Backend::buildSnapshotPlanScript(const QStringList &selectedConfigs) {
+    const QStringList safeConfigs = sanitizeSnapperConfigs(selectedConfigs);
+    QStringList quoted;
+    quoted.reserve(safeConfigs.size());
+    for (const QString &c : safeConfigs)
+        quoted.append(QStringLiteral("'%1'").arg(c));
+
+    QString script = QStringLiteral("set -u\nSELECTED_CONFIGS=(%1)\n").arg(quoted.join(' '));
+    script += R"sh(if ! command -v snapper >/dev/null 2>&1; then
+  echo "PLAN_ERROR=snapper_missing"
+  exit 0
+fi
+booted_snap="$(sed -n 's#.*rootflags=[^ ]*subvol=[^ ,]*/\.snapshots/\([0-9]*\)/snapshot.*#\1#p' /proc/cmdline 2>/dev/null || true)"
+for cfg in "${SELECTED_CONFIGS[@]}"; do
+  subvol="$(snapper --csvout list-configs 2>/dev/null | awk -F, -v c="$cfg" 'NR>1 && $1==c {print $2; exit}')"
+  if out="$(snapper --csvout -c "$cfg" list --columns number,cleanup,userdata 2>/dev/null)"; then
+    auto_ids=()
+    manual_count=0
+    booted_preserved=0
+    while IFS=, read -r raw_id raw_cleanup raw_userdata; do
+      id="${raw_id//\"/}"
+      id="${id//[[:space:]]/}"
+      [[ "$id" =~ ^[0-9]+$ ]] && [ "$id" -gt 0 ] || continue
+      cleanup="${raw_cleanup//\"/}"
+      cleanup="${cleanup//[[:space:]]/}"
+      userdata="${raw_userdata:-}"
+      if [ "$subvol" = "/" ] && [ -n "$booted_snap" ] && [ "$id" = "$booted_snap" ]; then
+        booted_preserved=$((booted_preserved + 1))
+        continue
+      fi
+      if [ "$cleanup" != "number" ] && [ "$cleanup" != "timeline" ]; then
+        manual_count=$((manual_count + 1))
+        continue
+      fi
+      cleaned_ud="${userdata//\"/}"
+      if [[ ",${cleaned_ud}," =~ ,[[:space:]]*important=yes[[:space:]]*, ]]; then
+        manual_count=$((manual_count + 1))
+        continue
+      fi
+      auto_ids+=("$id")
+    done < <(printf "%s\n" "$out" | tail -n +2)
+    if [ "${#auto_ids[@]}" -gt 0 ]; then
+      mapfile -t auto_ids < <(printf "%s\n" "${auto_ids[@]}" | sort -n)
+    fi
+    count=${#auto_ids[@]}
+    latest_auto=""
+    del_csv=""
+    preserved=$((manual_count + booted_preserved))
+    if [ "$count" -ge 1 ]; then
+      latest_auto="${auto_ids[$((count-1))]}"
+      preserved=$((preserved + 1))
+    fi
+    if [ "$count" -gt 1 ]; then
+      del_csv="$(IFS=,; echo "${auto_ids[*]:0:$((count-1))}")"
+    fi
+    echo "PLAN_CFG=${cfg}|readable|${del_csv}|${preserved}|${manual_count}|${latest_auto}|${subvol}"
+  else
+    echo "PLAN_CFG=${cfg}|requires_root|${subvol}"
+  fi
+done
+)sh";
+    return script;
 }
 
 QString Backend::buildUserScript(const QStringList &taskIds) {
@@ -423,7 +659,7 @@ fi
     return script;
 }
 
-QString Backend::buildRootScript(const QStringList &taskIds) {
+QString Backend::buildRootScript(const QStringList &taskIds, const QStringList &selectedSnapshotConfigs) {
     QString script = "set -u\n";
     if (taskIds.contains("sys_update")) {
         script += R"sh(
@@ -487,43 +723,101 @@ echo "@@STEP:pkg_journal:DONE:Cache & journal cleared"
 )sh";
     }
     if (taskIds.contains("snapshots")) {
-        script += R"sh(
-echo "@@STEP:snapshots:START"
-if command -v snapper >/dev/null 2>&1; then
-  deleted_total=0
-  kept_label=""
-  booted_snap="$(sed -n 's#.*rootflags=[^ ]*subvol=[^ ,]*/\.snapshots/\([0-9]*\)/snapshot.*#\1#p' /proc/cmdline 2>/dev/null || true)"
-  mapfile -t CONFIGS < <(snapper --csvout list-configs 2>/dev/null | awk -F, 'NR>1 {print $1}')
-  for cfg in "${CONFIGS[@]}"; do
-    mapfile -t IDS < <(snapper --csvout -c "$cfg" list --columns number 2>/dev/null | awk -F, 'NR>1 && $1 ~ /^[0-9]+$/ && ($1+0) > 0 {print $1}' | sort -n)
-    count=${#IDS[@]}
-    if [ "$count" -gt 1 ]; then
-      latest="${IDS[$((count-1))]}"
-      to_delete=()
-      for id in "${IDS[@]:0:$((count-1))}"; do
-        if [ "$id" != "$latest" ] && [ "$id" != "$booted_snap" ] && [ "$id" != "0" ]; then
-          to_delete+=("$id")
-        fi
-      done
-      if [ "${#to_delete[@]}" -gt 0 ]; then
-        echo "Config $cfg: keeping #$latest, deleting ${to_delete[*]}"
-        snapper -c "$cfg" delete --sync "${to_delete[@]}" 2>&1 || true
-        deleted_total=$((deleted_total + ${#to_delete[@]}))
-      fi
-      kept_label="#$latest"
-    elif [ "$count" -eq 1 ]; then
-      kept_label="#${IDS[0]}"
-    fi
-  done
-  if command -v limine-snapper-sync >/dev/null 2>&1; then
-    limine-snapper-sync 2>&1 || true
-  fi
-  if [ "$deleted_total" -gt 0 ]; then
-    echo "@@STEP:snapshots:DONE:Deleted $deleted_total, kept $kept_label"
-  elif [ -n "$kept_label" ]; then
-    echo "@@STEP:snapshots:DONE:Already clean (kept $kept_label)"
+        const QStringList safeConfigs = sanitizeSnapperConfigs(selectedSnapshotConfigs);
+        QStringList quoted;
+        quoted.reserve(safeConfigs.size());
+        for (const QString &c : safeConfigs)
+            quoted.append(QStringLiteral("'%1'").arg(c));
+
+        script += QStringLiteral("\necho \"@@STEP:snapshots:START\"\nSELECTED_CONFIGS=(%1)\n").arg(quoted.join(' '));
+        script += R"sh(if command -v snapper >/dev/null 2>&1; then
+  if [ "${#SELECTED_CONFIGS[@]}" -eq 0 ]; then
+    echo "@@STEP:snapshots:WARN:No Snapper configs selected"
   else
-    echo "@@STEP:snapshots:DONE:No snapshots found"
+    deleted_total=0
+    failed_total=0
+    preserved_total=0
+    list_failed=0
+    sync_failed=0
+    booted_snap="$(sed -n 's#.*rootflags=[^ ]*subvol=[^ ,]*/\.snapshots/\([0-9]*\)/snapshot.*#\1#p' /proc/cmdline 2>/dev/null || true)"
+    for cfg in "${SELECTED_CONFIGS[@]}"; do
+      subvol="$(snapper --csvout list-configs 2>/dev/null | awk -F, -v c="$cfg" 'NR>1 && $1==c {print $2; exit}')"
+      if ! snap_out="$(snapper --csvout -c "$cfg" list --columns number,cleanup,userdata 2>&1)"; then
+        echo "Config $cfg: failed to list snapshots: $snap_out"
+        list_failed=$((list_failed + 1))
+        continue
+      fi
+      auto_ids=()
+      cfg_preserved=0
+      while IFS=, read -r raw_id raw_cleanup raw_userdata; do
+        id="${raw_id//\"/}"
+        id="${id//[[:space:]]/}"
+        [[ "$id" =~ ^[0-9]+$ ]] && [ "$id" -gt 0 ] || continue
+        cleanup="${raw_cleanup//\"/}"
+        cleanup="${cleanup//[[:space:]]/}"
+        userdata="${raw_userdata:-}"
+        if [ "$subvol" = "/" ] && [ -n "$booted_snap" ] && [ "$id" = "$booted_snap" ]; then
+          cfg_preserved=$((cfg_preserved + 1))
+          continue
+        fi
+        if [ "$cleanup" != "number" ] && [ "$cleanup" != "timeline" ]; then
+          cfg_preserved=$((cfg_preserved + 1))
+          continue
+        fi
+        cleaned_ud="${userdata//\"/}"
+        if [[ ",${cleaned_ud}," =~ ,[[:space:]]*important=yes[[:space:]]*, ]]; then
+          cfg_preserved=$((cfg_preserved + 1))
+          continue
+        fi
+        auto_ids+=("$id")
+      done < <(printf "%s\n" "$snap_out" | tail -n +2)
+      if [ "${#auto_ids[@]}" -gt 0 ]; then
+        mapfile -t auto_ids < <(printf "%s\n" "${auto_ids[@]}" | sort -n)
+      fi
+      count=${#auto_ids[@]}
+      if [ "$count" -ge 1 ]; then
+        latest="${auto_ids[$((count-1))]}"
+        cfg_preserved=$((cfg_preserved + 1))
+        if [ "$count" -gt 1 ]; then
+          to_delete=("${auto_ids[@]:0:$((count-1))}")
+          echo "Config $cfg: keeping latest automatic #$latest (+$((cfg_preserved - 1)) manual/important/booted), pruning ${to_delete[*]}"
+          for id in "${to_delete[@]}"; do
+            if snapper -c "$cfg" delete --sync "$id" 2>&1; then
+              deleted_total=$((deleted_total + 1))
+            else
+              failed_total=$((failed_total + 1))
+              echo "Config $cfg: failed to delete #$id"
+            fi
+          done
+        else
+          echo "Config $cfg: nothing to prune (keeping #$latest and $((cfg_preserved - 1)) manual/important/booted)"
+        fi
+      else
+        echo "Config $cfg: no automatic snapshots eligible for pruning ($cfg_preserved preserved)"
+      fi
+      preserved_total=$((preserved_total + cfg_preserved))
+    done
+    if [ "$deleted_total" -gt 0 ] && command -v limine-snapper-sync >/dev/null 2>&1; then
+      if ! limine-snapper-sync 2>&1; then
+        sync_failed=1
+        echo "limine-snapper-sync failed"
+      fi
+    fi
+    if [ "$list_failed" -gt 0 ] && [ "$deleted_total" -eq 0 ] && [ "$failed_total" -eq 0 ]; then
+      echo "@@STEP:snapshots:ERROR:Failed to inspect $list_failed config(s)"
+    elif [ "$failed_total" -gt 0 ] && [ "$deleted_total" -eq 0 ]; then
+      echo "@@STEP:snapshots:ERROR:Failed to delete $failed_total snapshot(s)"
+    elif [ "$failed_total" -gt 0 ]; then
+      echo "@@STEP:snapshots:WARN:Deleted $deleted_total, failed $failed_total ($preserved_total preserved)"
+    elif [ "$sync_failed" -ne 0 ]; then
+      echo "@@STEP:snapshots:WARN:Deleted $deleted_total, Limine sync failed"
+    elif [ "$deleted_total" -gt 0 ]; then
+      echo "@@STEP:snapshots:DONE:Deleted $deleted_total, preserved $preserved_total"
+    elif [ "$preserved_total" -gt 0 ]; then
+      echo "@@STEP:snapshots:DONE:Nothing to prune ($preserved_total preserved)"
+    else
+      echo "@@STEP:snapshots:DONE:No snapshots found"
+    fi
   fi
 else
   echo "@@STEP:snapshots:WARN:snapper not installed"
@@ -590,6 +884,18 @@ fi
 void Backend::startMaintenance() {
     if (m_running || !hasSelectedTasks())
         return;
+    if (isSnapshotTaskEnabled() && !m_confirmingSnapshots) {
+        requestSnapshotPlan();
+        return;
+    }
+    executeMaintenance();
+}
+
+void Backend::executeMaintenance() {
+    if (m_running || !hasSelectedTasks())
+        return;
+    m_confirmingSnapshots = false;
+    emit snapshotPlanChanged();
 
     m_running = true;
     m_cancelled = false;
@@ -667,7 +973,7 @@ void Backend::runNextPhase() {
         finishMaintenance(false, tr("Could not create temporary maintenance script."));
         return;
     }
-    tempFile.write(buildRootScript(m_pendingRootIds).toUtf8());
+    tempFile.write(buildRootScript(m_pendingRootIds, m_selectedSnapperConfigs).toUtf8());
     tempFile.flush();
     m_rootScriptPath = tempFile.fileName();
     tempFile.close();

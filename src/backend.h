@@ -9,6 +9,12 @@ class Backend : public QObject {
     Q_OBJECT
 
     Q_PROPERTY(QVariantList tasks READ tasks NOTIFY tasksChanged)
+    Q_PROPERTY(QVariantList snapperConfigs READ snapperConfigs NOTIFY snapperChanged)
+    Q_PROPERTY(QStringList selectedSnapperConfigs READ selectedSnapperConfigs NOTIFY snapperChanged)
+    Q_PROPERTY(bool confirmingSnapshots READ confirmingSnapshots NOTIFY snapshotPlanChanged)
+    Q_PROPERTY(bool loadingSnapshotPlan READ loadingSnapshotPlan NOTIFY snapshotPlanChanged)
+    Q_PROPERTY(bool snapshotPlanSnapperMissing READ snapshotPlanSnapperMissing NOTIFY snapshotPlanChanged)
+    Q_PROPERTY(QVariantList snapshotPlanEntries READ snapshotPlanEntries NOTIFY snapshotPlanChanged)
     Q_PROPERTY(bool scanning READ scanning NOTIFY statsChanged)
     Q_PROPERTY(bool running READ running NOTIFY runningChanged)
     Q_PROPERTY(double progress READ progress NOTIFY progressChanged)
@@ -34,6 +40,12 @@ public:
     ~Backend() override;
 
     QVariantList tasks() const;
+    QVariantList snapperConfigs() const;
+    QStringList selectedSnapperConfigs() const { return m_selectedSnapperConfigs; }
+    bool confirmingSnapshots() const { return m_confirmingSnapshots; }
+    bool loadingSnapshotPlan() const { return m_loadingSnapshotPlan; }
+    bool snapshotPlanSnapperMissing() const { return m_snapshotPlanSnapperMissing; }
+    QVariantList snapshotPlanEntries() const { return m_snapshotPlanEntries; }
     bool scanning() const { return m_scanning; }
     bool running() const { return m_running; }
     double progress() const { return m_progress; }
@@ -57,18 +69,25 @@ public:
     Q_INVOKABLE void refreshStats();
     Q_INVOKABLE void toggleTask(int index);
     Q_INVOKABLE void toggleAllTasks();
+    Q_INVOKABLE void toggleSnapperConfig(const QString &name);
+    Q_INVOKABLE void confirmSnapshotPlan();
+    Q_INVOKABLE void cancelSnapshotPlan();
     Q_INVOKABLE void startMaintenance();
     Q_INVOKABLE void cancelMaintenance();
     Q_INVOKABLE void clearLog();
     Q_INVOKABLE void retranslate();
 
     static QString formatBytes(qint64 bytes);
+    static QStringList sanitizeSnapperConfigs(const QStringList &configs);
+    static QString buildSnapshotPlanScript(const QStringList &selectedConfigs);
     static QString buildUserScript(const QStringList &taskIds);
-    static QString buildRootScript(const QStringList &taskIds);
+    static QString buildRootScript(const QStringList &taskIds, const QStringList &selectedSnapshotConfigs = {});
     static QString buildPostUpdateScript();
 
 signals:
     void tasksChanged();
+    void snapperChanged();
+    void snapshotPlanChanged();
     void statsChanged();
     void runningChanged();
     void progressChanged();
@@ -84,7 +103,15 @@ private:
         QString detail;
     };
 
+    struct SnapperConfigItem {
+        QString name;
+        QString subvolume;
+    };
+
     void initTasks();
+    bool isSnapshotTaskEnabled() const;
+    void requestSnapshotPlan();
+    void executeMaintenance();
     QString taskTitle(const QString &id) const;
     QString taskDescription(const QString &id) const;
     int findTaskIndex(const QString &id) const;
@@ -98,7 +125,14 @@ private:
     void finishMaintenance(bool cancelled, const QString &errorMsg = {});
 
     QList<TaskItem> m_tasks;
+    QList<SnapperConfigItem> m_snapperConfigs;
+    QStringList m_selectedSnapperConfigs;
+    bool m_confirmingSnapshots = false;
+    bool m_loadingSnapshotPlan = false;
+    bool m_snapshotPlanSnapperMissing = false;
+    QVariantList m_snapshotPlanEntries;
     QProcess m_statsProcess;
+    QProcess m_planProcess;
     QProcess m_workerProcess;
     QString m_outputBuffer;
     QString m_rootScriptPath;

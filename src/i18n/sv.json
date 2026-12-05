@@ -47,7 +47,7 @@
   "Upgrade active mise-managed CLI tools to their latest releases": "Uppgradera aktiva mise-hanterade CLI-verktyg till senaste version",
   "Snapshot root, update keyrings, Omarchy/Arch & AUR packages, remove orphans, and check firmware": "Skapa snapshot, uppdatera nyckelringar, Omarchy/Arch- & AUR-paket, ta bort föräldralösa paket och kolla firmware",
   "Clear pacman package cache and vacuum systemd journal (7 days / 50 MB)": "Rensa hela pacman-cachen och begränsa systemd-journal (7 dagar / 50 MB)",
-  "Delete all Snapper snapshots except the latest and sync Limine boot entries": "Radera alla Snapper-snapshots utom den senaste och synkronisera Limine-bootmenyn",
+  "Prune older automatic snapshots in selected configs (preserves manual, important, booted & latest)": "Rensa äldre automatiska snapshots i valda konfigurationer (behåller manuella, viktiga, startad & senaste)",
   "Run SSD TRIM and verify Btrfs device stats, pacman database, and systemd units": "Kör SSD-TRIM och verifiera Btrfs-status, pacman-databas och systemd-tjänster",
   "Running...": "Kör...",
   "Completed": "Klar",
@@ -69,5 +69,17 @@
   "Maintenance finished with errors.": "Underhållet slutfördes med fel.",
   "System is clean and up to date. Reboot recommended.": "Systemet är rensat och uppdaterat. Omstart rekommenderas.",
   "System is clean and up to date.": "Systemet är rensat och uppdaterat.",
-  "%1 freed": "%1 frigjort"
+  "%1 freed": "%1 frigjort",
+  "Configs:": "Konfigurationer:",
+  "No Snapper configs found": "Inga Snapper-konfigurationer hittades",
+  "Snapshot Cleanup Plan — Review Before Authorization": "Rensningsplan för snapshots — granska före godkännande",
+  "Only older automatic (number/timeline) snapshots in the selected configs will be deleted. Manual snapshots (no cleanup algorithm), important=yes, booted snapshot, and the latest automatic snapshot are always preserved.": "Endast äldre automatiska (number/timeline) snapshots i valda konfigurationer tas bort. Manuella snapshots (utan cleanup-algoritm), important=yes, startad snapshot och senaste automatiska snapshot behålls alltid.",
+  "Inspecting selected Snapper configurations...": "Kontrollerar valda Snapper-konfigurationer...",
+  "Select at least one Snapper configuration above before continuing.": "Välj minst en Snapper-konfiguration ovan innan du fortsätter.",
+  "Snapper is not installed on this system.": "Snapper är inte installerat på detta system.",
+  "%1: prune %2 (preserve %3)": "%1: rensa %2 (behåller %3)",
+  "%1: nothing to prune (%2 preserved)": "%1: inget att rensa (%2 behålls)",
+  "%1: snapshot list requires admin access — retention filter will be applied after authorization": "%1: snapshot-listan kräver administratörsbehörighet — behållningsfiltret tillämpas efter godkännande",
+  "Cancel": "Avbryt",
+  "Confirm & Authorize": "Bekräfta och godkänn"
 }
