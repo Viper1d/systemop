@@ -31,8 +31,8 @@ Designed for **Omarchy** (Arch Linux + Hyprland).
 Download the latest `.pkg.tar.zst` package from the [Releases](https://github.com/Viper1d/systemop/releases/latest) page and install it with `pacman`:
 
 ```sh
-curl -fLO https://github.com/Viper1d/systemop/releases/latest/download/systemop-0.2.4-1-x86_64.pkg.tar.zst
-sudo pacman -U systemop-0.2.4-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Viper1d/systemop/releases/latest/download/systemop-1.00-1-x86_64.pkg.tar.zst
+sudo pacman -U systemop-1.00-1-x86_64.pkg.tar.zst
 ```
 
 Verify the download with the published checksums if desired:
@@ -85,6 +85,7 @@ Launch **SystemOP** from your Omarchy app launcher or run `systemop` from a term
 
 ## Latest Changes & Updates
 
+- **v1.00 — First Stable Release:** Consolidates the hardened root-owned helper architecture, mandatory Snapper preview & plan-drift protection, Omarchy-safe maintenance flow, live theme/language integration, and updated UI screenshot.
 - **v0.2.4 — Trusted Root-Owned Helpers:** Removed temporary user-writable `pkexec` scripts and shipped separate root-owned helpers in `/usr/lib/systemop/` (`systemop-snapshot-preview` for read-only preview and `systemop-maintenance` for maintenance), verified via `lstat()` for `root:root` ownership and non-group/world-writable permissions before invoking `pkexec`.
 - **v0.2.3 — Mandatory Preview & Plan Drift Recheck:** Blocked snapshot deletion until all selected configurations are previewed (adding **Load Preview (Admin)** for root-only configs), enforced deletion of approved snapshot IDs only, and aborted with a fresh confirmation request if the eligible snapshot set changes before execution.
 - **v0.2.2 — Scoped Configs, Retention Policy & Result Reporting:** Added explicit Snapper configuration selector pills, preserved manual (`cleanup` unset) and `important=yes` snapshots alongside booted/latest snapshots, added pre-authorization cleanup plan review, and reported actual per-snapshot deletion results.
