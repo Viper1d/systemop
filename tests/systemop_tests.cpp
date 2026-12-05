@@ -14,8 +14,14 @@ private slots:
     void backendHasSixDefaultTasks()
     {
         Backend backend;
-        QCOMPARE(backend.tasks().size(), 6);
+        const QVariantList tasks = backend.tasks();
+        QCOMPARE(tasks.size(), 6);
         QVERIFY(backend.hasSelectedTasks());
+        for (const QVariant &v : tasks) {
+            const QVariantMap t = v.toMap();
+            const bool expected = t.value("id").toString() != "snapshots";
+            QCOMPARE(t.value("enabled").toBool(), expected);
+        }
     }
 
     void toggleTaskAndToggleAll()

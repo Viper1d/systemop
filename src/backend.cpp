@@ -133,7 +133,7 @@ void Backend::initTasks() {
         {"mise_update", false, true, "idle", {}},
         {"sys_update", true, true, "idle", {}},
         {"pkg_journal", true, true, "idle", {}},
-        {"snapshots", true, true, "idle", {}},
+        {"snapshots", true, false, "idle", {}},
         {"trim_health", true, true, "idle", {}},
     };
 }
