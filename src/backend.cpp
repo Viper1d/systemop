@@ -1,15 +1,21 @@
 #include "backend.h"
 
 #include <algorithm>
+#include <sys/stat.h>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QLocale>
 #include <QRegularExpression>
 #include <QSet>
 #include <QStandardPaths>
 #include <QStorageInfo>
-#include <QTemporaryFile>
 #include <QVariantMap>
+
+namespace {
+constexpr const char *kSnapshotPreviewHelper = "/usr/lib/systemop/systemop-snapshot-preview";
+constexpr const char *kMaintenanceHelper = "/usr/lib/systemop/systemop-maintenance";
+}
 
 Backend::Backend(QObject *parent) : QObject(parent) {
     initTasks();
@@ -96,7 +102,6 @@ Backend::Backend(QObject *parent) : QObject(parent) {
     connect(&m_planProcess, &QProcess::finished, this, [this](int exitCode, QProcess::ExitStatus) {
         const bool wasPriv = m_snapshotPlanPrivilegedRun;
         m_snapshotPlanPrivilegedRun = false;
-        cleanupPlanScriptFile();
         if (wasPriv && (exitCode == 126 || exitCode == 127)) {
             m_snapshotPlanAuthCancelled = true;
             m_loadingSnapshotPlan = false;
@@ -176,9 +181,6 @@ Backend::Backend(QObject *parent) : QObject(parent) {
             return;
         }
 
-        if (m_phase == 2)
-            cleanupRootScriptFile();
-
         if (m_phase == 2 && (exitCode == 126 || exitCode == 127)) {
             for (const QString &id : m_pendingRootIds) {
                 const int idx = findTaskIndex(id);
@@ -211,8 +213,6 @@ Backend::~Backend() {
             proc->waitForFinished(1000);
         }
     }
-    cleanupPlanScriptFile();
-    cleanupRootScriptFile();
 }
 
 void Backend::initTasks() {
@@ -484,13 +484,6 @@ void Backend::toggleSnapperConfig(const QString &name) {
         requestSnapshotPlan();
 }
 
-void Backend::cleanupPlanScriptFile() {
-    if (!m_planScriptPath.isEmpty()) {
-        QFile::remove(m_planScriptPath);
-        m_planScriptPath.clear();
-    }
-}
-
 void Backend::requestSnapshotPlan(bool keepChangedNotice) {
     m_confirmingSnapshots = true;
     m_snapshotPlanEntries.clear();
@@ -503,7 +496,6 @@ void Backend::requestSnapshotPlan(bool keepChangedNotice) {
         m_planProcess.kill();
         m_planProcess.waitForFinished(500);
     }
-    cleanupPlanScriptFile();
     if (m_selectedSnapperConfigs.isEmpty()) {
         m_loadingSnapshotPlan = false;
         emit snapshotPlanChanged();
@@ -522,26 +514,27 @@ void Backend::requestPrivilegedSnapshotPlan() {
     if (pkexec.isEmpty())
         return;
 
+    const QString helper = QString::fromLatin1(kSnapshotPreviewHelper);
+    if (!isTrustedHelper(helper)) {
+        m_statusMessage = tr("Trusted root preview helper not installed (%1).").arg(helper);
+        emit statusChanged();
+        return;
+    }
+
+    const QStringList safeConfigs = sanitizeSnapperConfigs(m_selectedSnapperConfigs);
+    if (safeConfigs.isEmpty())
+        return;
+
     if (m_planProcess.state() != QProcess::NotRunning) {
         m_planProcess.kill();
         m_planProcess.waitForFinished(500);
     }
-    cleanupPlanScriptFile();
-
-    QTemporaryFile tempFile(QDir::tempPath() + "/systemop-plan-XXXXXX.sh");
-    tempFile.setAutoRemove(false);
-    if (!tempFile.open())
-        return;
-    tempFile.write(buildSnapshotPlanScript(m_selectedSnapperConfigs).toUtf8());
-    tempFile.flush();
-    m_planScriptPath = tempFile.fileName();
-    tempFile.close();
 
     const QString omarchyShell = QStandardPaths::findExecutable("omarchy-shell");
     if (!omarchyShell.isEmpty()) {
         QProcess::execute(omarchyShell, {
             "-q", "omarchy.polkit", "expect",
-            QString("/bin/bash %1").arg(m_planScriptPath),
+            QString("%1 %2").arg(helper, safeConfigs.join(' ')),
             tr("SystemOP needs read-only administrator access to preview Snapper snapshots")
         });
     }
@@ -552,7 +545,11 @@ void Backend::requestPrivilegedSnapshotPlan() {
     m_snapshotPlanPrivilegedRun = true;
     m_loadingSnapshotPlan = true;
     emit snapshotPlanChanged();
-    m_planProcess.start(pkexec, {"/bin/bash", m_planScriptPath});
+
+    QStringList pkexecArgs;
+    pkexecArgs.append(helper);
+    pkexecArgs.append(safeConfigs);
+    m_planProcess.start(pkexec, pkexecArgs);
 }
 
 void Backend::cancelSnapshotPlan() {
@@ -566,7 +563,6 @@ void Backend::cancelSnapshotPlan() {
         m_planProcess.kill();
         m_planProcess.waitForFinished(500);
     }
-    cleanupPlanScriptFile();
     if (wasConfirming)
         emit snapshotPlanChanged();
 }
@@ -655,6 +651,49 @@ QVariantList Backend::sanitizeApprovedSnapshotPlan(const QVariantList &entries) 
         out.append(clean);
     }
     return out;
+}
+
+bool Backend::isTrustedHelper(const QString &path) {
+    struct stat fileStat {};
+    const QByteArray rawPath = QFile::encodeName(path);
+    if (::lstat(rawPath.constData(), &fileStat) != 0)
+        return false;
+    if (!S_ISREG(fileStat.st_mode))
+        return false;
+    if (fileStat.st_uid != 0 || (fileStat.st_mode & 0022) != 0 || (fileStat.st_mode & 0111) == 0)
+        return false;
+
+    const QString dirPath = QFileInfo(path).absolutePath();
+    struct stat dirStat {};
+    const QByteArray rawDir = QFile::encodeName(dirPath);
+    if (::lstat(rawDir.constData(), &dirStat) != 0)
+        return false;
+    if (!S_ISDIR(dirStat.st_mode))
+        return false;
+    if (dirStat.st_uid != 0 || (dirStat.st_mode & 0022) != 0)
+        return false;
+    return true;
+}
+
+QStringList Backend::buildRootMaintenanceArgs(const QStringList &taskIds, const QVariantList &approvedSnapshotPlan) {
+    QStringList args;
+    if (taskIds.contains("sys_update"))
+        args.append(QStringLiteral("--sys-update"));
+    if (taskIds.contains("pkg_journal"))
+        args.append(QStringLiteral("--pkg-journal"));
+    if (taskIds.contains("snapshots")) {
+        const QVariantList approved = sanitizeApprovedSnapshotPlan(approvedSnapshotPlan);
+        for (const QVariant &v : approved) {
+            const QVariantMap entry = v.toMap();
+            args.append(QStringLiteral("--snapshots-plan"));
+            args.append(QStringLiteral("%1:%2").arg(
+                entry.value("config").toString(),
+                entry.value("deleteIds").toStringList().join(',')));
+        }
+    }
+    if (taskIds.contains("trim_health"))
+        args.append(QStringLiteral("--trim-health"));
+    return args;
 }
 
 QString Backend::buildSnapshotPlanScript(const QStringList &selectedConfigs) {
@@ -785,221 +824,6 @@ fi
     return script;
 }
 
-QString Backend::buildRootScript(const QStringList &taskIds, const QVariantList &approvedSnapshotPlan) {
-    QString script = "set -u\n";
-    if (taskIds.contains("sys_update")) {
-        script += R"sh(
-echo "@@STEP:sys_update:START"
-# Take a fresh pre-update snapshot before upgrading packages, matching omarchy-update.
-if command -v snapper >/dev/null 2>&1; then
-  if snapper --csvout list-configs 2>/dev/null | awk -F, 'NR>1 {print $1}' | grep -qx 'root'; then
-    desc="$(/usr/share/omarchy/bin/omarchy-version 2>/dev/null || echo systemop)"
-    new_snap="$(snapper -c root create -c number -d "$desc" -p 2>&1 || true)"
-    [ -n "$new_snap" ] && echo "Created pre-update snapshot #$new_snap ($desc)"
-  fi
-fi
-
-# Refresh keyrings first and verify Omarchy's signing key before the full transaction.
-keyrings=(archlinux-keyring)
-if pacman -Qq omarchy-keyring >/dev/null 2>&1; then
-  keyrings=(omarchy-keyring archlinux-keyring)
-fi
-pacman -Sy --needed --noconfirm "${keyrings[@]}" 2>&1 || true
-if pacman -Qq omarchy-keyring >/dev/null 2>&1; then
-  pacman-key --list-keys 40DFB630FF42BCFFB047046CF0134EE680CAC571 >/dev/null 2>&1 || true
-fi
-
-# Run the full system upgrade through Omarchy's shielded transaction convention.
-scope=()
-if [ -d /run/systemd/system ] && [ ! -L /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
-  scope=(systemd-run --scope --quiet --collect)
-fi
-if env OMARCHY_UPDATE_PACMAN=1 "${scope[@]}" pacman -Syu --noconfirm --overwrite '/usr/share/omarchy/*' 2>&1; then
-  # Clean up any orphaned packages left behind after updates.
-  mapfile -t orphans < <(pacman -Qdtq 2>/dev/null || true)
-  orphan_note=""
-  if [ "${#orphans[@]}" -gt 0 ]; then
-    echo "Removing orphan packages: ${orphans[*]}"
-    if pacman -Rns --noconfirm "${orphans[@]}" 2>&1; then
-      orphan_note=" · ${#orphans[@]} orphan(s) removed"
-    fi
-  fi
-  if command -v fwupdmgr >/dev/null 2>&1; then
-    fwupdmgr refresh --force 2>&1 || true
-    fwupdmgr get-updates --no-unreported-check 2>&1 || true
-  fi
-  echo "@@STEP:sys_update:DONE:System up to date${orphan_note}"
-else
-  echo "@@STEP:sys_update:ERROR:pacman upgrade failed"
-fi
-)sh";
-    }
-    if (taskIds.contains("pkg_journal")) {
-        script += R"sh(
-echo "@@STEP:pkg_journal:START"
-if command -v paccache >/dev/null 2>&1; then
-  paccache -rk0 2>&1 || true
-  paccache -ruk0 2>&1 || true
-fi
-if [ -d /var/cache/pacman/pkg ]; then
-  find /var/cache/pacman/pkg -maxdepth 1 -type d -name 'download-*' -exec rm -rf {} + 2>/dev/null || true
-fi
-journalctl --vacuum-time=7d --vacuum-size=50M 2>&1 || true
-echo "@@STEP:pkg_journal:DONE:Cache & journal cleared"
-)sh";
-    }
-    if (taskIds.contains("snapshots")) {
-        const QVariantList approved = sanitizeApprovedSnapshotPlan(approvedSnapshotPlan);
-        QStringList specs;
-        specs.reserve(approved.size());
-        for (const QVariant &v : approved) {
-            const QVariantMap entry = v.toMap();
-            specs.append(QStringLiteral("'%1:%2'").arg(
-                entry.value("config").toString(),
-                entry.value("deleteIds").toStringList().join(',')));
-        }
-
-        script += QStringLiteral("\necho \"@@STEP:snapshots:START\"\nAPPROVED_ENTRIES=(%1)\n").arg(specs.join(' '));
-        script += R"sh(if command -v snapper >/dev/null 2>&1; then
-  if [ "${#APPROVED_ENTRIES[@]}" -eq 0 ]; then
-    echo "@@SNAPSHOT_PLAN_CHANGED"
-    echo "@@STEP:snapshots:WARN:No approved snapshot plan — review required"
-  else
-    deleted_total=0
-    failed_total=0
-    preserved_total=0
-    list_failed=0
-    plan_changed=0
-    sync_failed=0
-    booted_snap="$(sed -n 's#.*rootflags=[^ ]*subvol=[^ ,]*/\.snapshots/\([0-9]*\)/snapshot.*#\1#p' /proc/cmdline 2>/dev/null || true)"
-    for spec in "${APPROVED_ENTRIES[@]}"; do
-      cfg="${spec%%:*}"
-      approved_csv="${spec#*:}"
-      subvol="$(snapper --csvout list-configs 2>/dev/null | awk -F, -v c="$cfg" 'NR>1 && $1==c {print $2; exit}')"
-      if ! snap_out="$(snapper --csvout -c "$cfg" list --columns number,cleanup,userdata 2>&1)"; then
-        echo "Config $cfg: failed to list snapshots: $snap_out"
-        list_failed=$((list_failed + 1))
-        continue
-      fi
-      auto_ids=()
-      cfg_preserved=0
-      while IFS=, read -r raw_id raw_cleanup raw_userdata; do
-        id="${raw_id//\"/}"
-        id="${id//[[:space:]]/}"
-        [[ "$id" =~ ^[0-9]+$ ]] && [ "$id" -gt 0 ] || continue
-        cleanup="${raw_cleanup//\"/}"
-        cleanup="${cleanup//[[:space:]]/}"
-        userdata="${raw_userdata:-}"
-        if [ "$subvol" = "/" ] && [ -n "$booted_snap" ] && [ "$id" = "$booted_snap" ]; then
-          cfg_preserved=$((cfg_preserved + 1))
-          continue
-        fi
-        if [ "$cleanup" != "number" ] && [ "$cleanup" != "timeline" ]; then
-          cfg_preserved=$((cfg_preserved + 1))
-          continue
-        fi
-        cleaned_ud="${userdata//\"/}"
-        if [[ ",${cleaned_ud}," =~ ,[[:space:]]*important=yes[[:space:]]*, ]]; then
-          cfg_preserved=$((cfg_preserved + 1))
-          continue
-        fi
-        auto_ids+=("$id")
-      done < <(printf "%s\n" "$snap_out" | tail -n +2)
-      if [ "${#auto_ids[@]}" -gt 0 ]; then
-        mapfile -t auto_ids < <(printf "%s\n" "${auto_ids[@]}" | sort -n)
-      fi
-      count=${#auto_ids[@]}
-      current_csv=""
-      if [ "$count" -ge 1 ]; then
-        cfg_preserved=$((cfg_preserved + 1))
-      fi
-      if [ "$count" -gt 1 ]; then
-        current_csv="$(IFS=,; echo "${auto_ids[*]:0:$((count-1))}")"
-      fi
-      preserved_total=$((preserved_total + cfg_preserved))
-      if [ "$current_csv" != "$approved_csv" ]; then
-        echo "Config $cfg: snapshot plan changed before deletion (approved: ${approved_csv:-none}, current: ${current_csv:-none})"
-        plan_changed=1
-      fi
-    done
-    if [ "$list_failed" -gt 0 ]; then
-      echo "@@STEP:snapshots:ERROR:Failed to inspect $list_failed config(s)"
-    elif [ "$plan_changed" -ne 0 ]; then
-      echo "@@SNAPSHOT_PLAN_CHANGED"
-      echo "@@STEP:snapshots:WARN:Snapshot plan changed — confirm updated plan"
-    else
-      for spec in "${APPROVED_ENTRIES[@]}"; do
-        cfg="${spec%%:*}"
-        approved_csv="${spec#*:}"
-        [ -z "$approved_csv" ] && continue
-        IFS=, read -r -a to_delete <<< "$approved_csv"
-        echo "Config $cfg: deleting approved snapshots ${to_delete[*]}"
-        for id in "${to_delete[@]}"; do
-          if snapper -c "$cfg" delete --sync "$id" 2>&1; then
-            deleted_total=$((deleted_total + 1))
-          else
-            failed_total=$((failed_total + 1))
-            echo "Config $cfg: failed to delete #$id"
-          fi
-        done
-      done
-      if [ "$deleted_total" -gt 0 ] && command -v limine-snapper-sync >/dev/null 2>&1; then
-        if ! limine-snapper-sync 2>&1; then
-          sync_failed=1
-          echo "limine-snapper-sync failed"
-        fi
-      fi
-      if [ "$failed_total" -gt 0 ] && [ "$deleted_total" -eq 0 ]; then
-        echo "@@STEP:snapshots:ERROR:Failed to delete $failed_total snapshot(s)"
-      elif [ "$failed_total" -gt 0 ]; then
-        echo "@@STEP:snapshots:WARN:Deleted $deleted_total, failed $failed_total ($preserved_total preserved)"
-      elif [ "$sync_failed" -ne 0 ]; then
-        echo "@@STEP:snapshots:WARN:Deleted $deleted_total, Limine sync failed"
-      elif [ "$deleted_total" -gt 0 ]; then
-        echo "@@STEP:snapshots:DONE:Deleted $deleted_total, preserved $preserved_total"
-      elif [ "$preserved_total" -gt 0 ]; then
-        echo "@@STEP:snapshots:DONE:Nothing to prune ($preserved_total preserved)"
-      else
-        echo "@@STEP:snapshots:DONE:No snapshots found"
-      fi
-    fi
-  fi
-else
-  echo "@@STEP:snapshots:WARN:snapper not installed"
-fi
-)sh";
-    }
-    if (taskIds.contains("trim_health")) {
-        script += R"sh(
-echo "@@STEP:trim_health:START"
-if command -v fstrim >/dev/null 2>&1; then
-  fstrim -av 2>&1 || true
-fi
-warnings=()
-if command -v btrfs >/dev/null 2>&1 && findmnt -n -o FSTYPE / 2>/dev/null | grep -qx 'btrfs'; then
-  btrfs_out="$(btrfs device stats / 2>&1 || true)"
-  echo "$btrfs_out"
-  if echo "$btrfs_out" | awk '{if ($NF+0 > 0) bad=1} END {exit !bad}'; then
-    warnings+=("Btrfs I/O errors")
-  fi
-fi
-if ! pacman -Dk 2>&1; then
-  warnings+=("pacman DB errors")
-fi
-failed=$(systemctl --failed --no-legend --no-pager 2>/dev/null | wc -l || echo 0)
-if [ "$failed" -gt 0 ]; then
-  warnings+=("$failed failed unit(s)")
-fi
-if [ "${#warnings[@]}" -eq 0 ]; then
-  echo "@@STEP:trim_health:DONE:TRIM, Btrfs, DB & services OK"
-else
-  IFS=', '; echo "@@STEP:trim_health:WARN:${warnings[*]}"
-fi
-)sh";
-    }
-    return script;
-}
-
 QString Backend::buildPostUpdateScript() {
     return R"sh(set -u
 # Run post-update user steps: AUR updates, pending Omarchy migrations, bar badge clear, and reboot check.
@@ -1088,13 +912,6 @@ void Backend::executeMaintenance() {
     }
 }
 
-void Backend::cleanupRootScriptFile() {
-    if (!m_rootScriptPath.isEmpty()) {
-        QFile::remove(m_rootScriptPath);
-        m_rootScriptPath.clear();
-    }
-}
-
 void Backend::runNextPhase() {
     if (m_pendingRootIds.isEmpty()) {
         finishMaintenance(false);
@@ -1109,27 +926,25 @@ void Backend::runNextPhase() {
         return;
     }
 
-    cleanupRootScriptFile();
-    QTemporaryFile tempFile(QDir::tempPath() + "/systemop-maintenance-XXXXXX.sh");
-    tempFile.setAutoRemove(false);
-    if (!tempFile.open()) {
+    const QString helper = QString::fromLatin1(kMaintenanceHelper);
+    if (!isTrustedHelper(helper)) {
         for (const QString &id : m_pendingRootIds)
-            setTaskState(id, "error", tr("Failed to create temporary script"));
-        finishMaintenance(false, tr("Could not create temporary maintenance script."));
+            setTaskState(id, "error", tr("Trusted root helper not installed"));
+        finishMaintenance(false, tr("Trusted root maintenance helper missing (%1).").arg(helper));
         return;
     }
-    tempFile.write(buildRootScript(m_pendingRootIds, m_approvedSnapshotPlan).toUtf8());
-    tempFile.flush();
-    m_rootScriptPath = tempFile.fileName();
-    tempFile.close();
 
-    // Register a human-readable reason for Omarchy's Polkit password dialog
-    // so the prompt explains why SystemOP needs elevated privileges.
+    const QStringList helperArgs = buildRootMaintenanceArgs(m_pendingRootIds, m_approvedSnapshotPlan);
+    if (helperArgs.isEmpty()) {
+        finishMaintenance(false);
+        return;
+    }
+
     const QString omarchyShell = QStandardPaths::findExecutable("omarchy-shell");
     if (!omarchyShell.isEmpty()) {
         QProcess::execute(omarchyShell, {
             "-q", "omarchy.polkit", "expect",
-            QString("/bin/bash %1").arg(m_rootScriptPath),
+            QString("%1 %2").arg(helper, helperArgs.join(' ')),
             tr("SystemOP needs administrator access to run system maintenance")
         });
     }
@@ -1137,7 +952,11 @@ void Backend::runNextPhase() {
     m_phase = 2;
     m_statusMessage = tr("Waiting for administrator authentication...");
     emit statusChanged();
-    m_workerProcess.start(pkexec, {"/bin/bash", m_rootScriptPath});
+
+    QStringList pkexecArgs;
+    pkexecArgs.append(helper);
+    pkexecArgs.append(helperArgs);
+    m_workerProcess.start(pkexec, pkexecArgs);
 }
 
 void Backend::runPostUpdatePhase() {
@@ -1158,14 +977,11 @@ void Backend::cancelMaintenance() {
         if (!m_workerProcess.waitForFinished(1500))
             m_workerProcess.kill();
     }
-    cleanupPlanScriptFile();
-    cleanupRootScriptFile();
 }
 
 void Backend::finishMaintenance(bool cancelled, const QString &errorMsg) {
     m_running = false;
     m_phase = 0;
-    cleanupRootScriptFile();
 
     if (cancelled) {
         for (auto &t : m_tasks)

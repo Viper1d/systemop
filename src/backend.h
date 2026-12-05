@@ -91,9 +91,10 @@ public:
     static QString formatBytes(qint64 bytes);
     static QStringList sanitizeSnapperConfigs(const QStringList &configs);
     static QVariantList sanitizeApprovedSnapshotPlan(const QVariantList &entries);
+    static bool isTrustedHelper(const QString &path);
+    static QStringList buildRootMaintenanceArgs(const QStringList &taskIds, const QVariantList &approvedSnapshotPlan = {});
     static QString buildSnapshotPlanScript(const QStringList &selectedConfigs);
     static QString buildUserScript(const QStringList &taskIds);
-    static QString buildRootScript(const QStringList &taskIds, const QVariantList &approvedSnapshotPlan = {});
     static QString buildPostUpdateScript();
 
 signals:
@@ -123,7 +124,6 @@ private:
     void initTasks();
     bool isSnapshotTaskEnabled() const;
     void requestSnapshotPlan(bool keepChangedNotice = false);
-    void cleanupPlanScriptFile();
     void executeMaintenance();
     QString taskTitle(const QString &id) const;
     QString taskDescription(const QString &id) const;
@@ -134,7 +134,6 @@ private:
     void updateProgress();
     void runNextPhase();
     void runPostUpdatePhase();
-    void cleanupRootScriptFile();
     void finishMaintenance(bool cancelled, const QString &errorMsg = {});
 
     QList<TaskItem> m_tasks;
@@ -152,8 +151,6 @@ private:
     QProcess m_planProcess;
     QProcess m_workerProcess;
     QString m_outputBuffer;
-    QString m_planScriptPath;
-    QString m_rootScriptPath;
 
     bool m_scanning = false;
     bool m_running = false;

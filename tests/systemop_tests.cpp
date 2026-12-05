@@ -56,14 +56,8 @@ private slots:
         QVERIFY(userScript.contains("omarchy/image-selector"));
         QVERIFY(!userScript.contains("@@STEP:mise_update:START"));
 
-        const QString updateScript = Backend::buildRootScript({"sys_update", "pkg_journal"});
-        QVERIFY(updateScript.contains("@@STEP:sys_update:START"));
-        QVERIFY(updateScript.contains("snapper -c root create -c number"));
-        QVERIFY(updateScript.contains("omarchy-keyring"));
-        QVERIFY(updateScript.contains("OMARCHY_UPDATE_PACMAN=1"));
-        QVERIFY(updateScript.contains("pacman -Qdtq"));
-        QVERIFY(updateScript.contains("paccache -rk0"));
-        QVERIFY(updateScript.contains("--vacuum-time=7d --vacuum-size=50M"));
+        const QStringList updateArgs = Backend::buildRootMaintenanceArgs({"sys_update", "pkg_journal"});
+        QCOMPARE(updateArgs, QStringList({"--sys-update", "--pkg-journal"}));
 
         const QStringList sanitized = Backend::sanitizeSnapperConfigs({"root", "bad;rm", "home", "root"});
         QCOMPARE(sanitized, QStringList({"root", "home"}));
@@ -82,18 +76,18 @@ private slots:
         QVERIFY(planScript.contains("important=yes"));
         QVERIFY(!planScript.contains("delete"));
 
-        const QString rootScript = Backend::buildRootScript({"snapshots", "trim_health"}, approved);
-        QVERIFY(rootScript.contains("@@STEP:snapshots:START"));
-        QVERIFY(rootScript.contains("@@STEP:trim_health:START"));
-        QVERIFY(!rootScript.contains("@@STEP:sys_update:START"));
-        QVERIFY(rootScript.contains("APPROVED_ENTRIES=('root:3,5')"));
-        QVERIFY(rootScript.contains("@@SNAPSHOT_PLAN_CHANGED"));
-        QVERIFY(rootScript.contains("snapper --csvout -c \"$cfg\" list --columns number,cleanup,userdata"));
-        QVERIFY(rootScript.contains("important=yes"));
-        QVERIFY(rootScript.contains("if snapper -c \"$cfg\" delete --sync \"$id\""));
-        QVERIFY(rootScript.contains("limine-snapper-sync"));
-        QVERIFY(rootScript.contains("btrfs device stats /"));
-        QVERIFY(rootScript.contains("pacman -Dk"));
+        const QStringList rootArgs = Backend::buildRootMaintenanceArgs({"snapshots", "trim_health"}, approved);
+        QCOMPARE(rootArgs, QStringList({"--snapshots-plan", "root:3,5", "--trim-health"}));
+
+        QTemporaryDir userDir;
+        const QString untrusted = userDir.filePath("fake-helper");
+        QFile fake(untrusted);
+        QVERIFY(fake.open(QIODevice::WriteOnly));
+        fake.write("#!/bin/sh\n");
+        fake.close();
+        QVERIFY(QFile::setPermissions(untrusted, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QVERIFY(!Backend::isTrustedHelper(untrusted));
+        QVERIFY(Backend::isTrustedHelper("/usr/bin/bash"));
 
         const QString postScript = Backend::buildPostUpdateScript();
         QVERIFY(postScript.contains("yay -Sua"));
