@@ -2,6 +2,7 @@ pkgname=systemop
 pkgver=0.2.0
 pkgrel=1
 pkgdesc='One-click system maintenance, cleanup, updates, and snapshot pruning for Omarchy'
+url='https://github.com/Viper1d/systemop'
 arch=('x86_64' 'aarch64')
 license=('MIT')
 depends=('qt6-base' 'qt6-declarative' 'qt6-wayland' 'polkit' 'pacman-contrib')
