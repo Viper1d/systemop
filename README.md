@@ -5,6 +5,8 @@ One-click system maintenance, cache cleanup, package & firmware updates, and Sna
 [![Release](https://img.shields.io/github/v/release/Viper1d/systemop)](https://github.com/Viper1d/systemop/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
+![SystemOP Screenshot](docs/screenshot.png)
+
 ## Features
 
 - **Live Telemetry:** Disk usage (`/` and `/boot`), pending official + AUR updates, cache sizes, systemd service health, and orphan count.
