@@ -31,8 +31,8 @@ Designed for **Omarchy** (Arch Linux + Hyprland).
 Download the latest `.pkg.tar.zst` package from the [Releases](https://github.com/Viper1d/systemop/releases/latest) page and install it with `pacman`:
 
 ```sh
-curl -fLO https://github.com/Viper1d/systemop/releases/latest/download/systemop-0.2.0-1-x86_64.pkg.tar.zst
-sudo pacman -U systemop-0.2.0-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Viper1d/systemop/releases/latest/download/systemop-0.2.1-1-x86_64.pkg.tar.zst
+sudo pacman -U systemop-0.2.1-1-x86_64.pkg.tar.zst
 ```
 
 Verify the download with the published checksums if desired:
