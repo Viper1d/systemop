@@ -13,9 +13,9 @@ One-click system maintenance, cache cleanup, package & firmware updates, and Sna
 - **User & Browser Cache Cleanup:** Clears Chrome disk/code caches (without touching profiles), `tracker3`, Omarchy image-selector & stale keybindings temp files, `yay`, `mise`, `pip`, and thumbnail caches, and prunes old Omarchy `mise` tool versions without touching personal tools.
 - **Omarchy-Safe Updates:** Creates a pre-update Snapper snapshot, refreshes keyrings (`omarchy-keyring` & `archlinux-keyring`), runs `OMARCHY_UPDATE_PACMAN=1 pacman -Syu` in a systemd scope, removes orphaned packages, updates AUR packages and `mise` tools, runs pending Omarchy migrations, and checks firmware (`fwupdmgr`).
 - **Pacman & Journal Cleanup:** Clears cached pacman packages (`paccache -rk0` / `paccache -ruk0`) and vacuums systemd journals (`7d` / `50 MB`).
-- **Snapshot Pruning:** Deletes all Snapper snapshots except the latest (preserving any booted snapshot) and syncs Limine boot entries (`limine-snapper-sync`).
+- **Snapshot Pruning *(off by default)*:** Scoped to explicitly selected Snapper configurations (defaults to `root` only), prunes only older automatic (`number`/`timeline`) snapshots while preserving manual snapshots, `important=yes`, the booted snapshot, and the latest automatic snapshot. Requires a read-only preview and confirmation of the exact snapshot IDs before deletion, rechecks for plan drift at execution time, reports actual deletion results, and syncs Limine boot entries (`limine-snapper-sync`).
 - **SSD TRIM & System Health:** Runs `fstrim -av` and verifies `btrfs device stats /`, `pacman -Dk`, and systemd units.
-- **Omarchy Native:** Live theme accent, Hyprland corner rounding, themed Papercraft app icon, single `pkexec` prompt with Polkit reason, and live language switching (`en`, `sv`, `da`).
+- **Omarchy Native & Hardened Privilege Boundary:** Live theme accent, Hyprland corner rounding, themed Papercraft app icon, live language switching (`en`, `sv`, `da`), and trusted root-owned helpers under `/usr/lib/systemop/` (`systemop-snapshot-preview` for read-only previews and `systemop-maintenance` for maintenance) — no user-writable temporary scripts are ever executed under `pkexec`.
 
 ## Requirements
 
@@ -82,6 +82,13 @@ Launch **SystemOP** from your Omarchy app launcher or run `systemop` from a term
 | `?` | Show or hide shortcuts |
 | `Esc` | Close overlay or log |
 | `Q` | Quit SystemOP |
+
+## Latest Changes & Updates
+
+- **v0.2.4 — Trusted Root-Owned Helpers:** Removed temporary user-writable `pkexec` scripts and shipped separate root-owned helpers in `/usr/lib/systemop/` (`systemop-snapshot-preview` for read-only preview and `systemop-maintenance` for maintenance), verified via `lstat()` for `root:root` ownership and non-group/world-writable permissions before invoking `pkexec`.
+- **v0.2.3 — Mandatory Preview & Plan Drift Recheck:** Blocked snapshot deletion until all selected configurations are previewed (adding **Load Preview (Admin)** for root-only configs), enforced deletion of approved snapshot IDs only, and aborted with a fresh confirmation request if the eligible snapshot set changes before execution.
+- **v0.2.2 — Scoped Configs, Retention Policy & Result Reporting:** Added explicit Snapper configuration selector pills, preserved manual (`cleanup` unset) and `important=yes` snapshots alongside booted/latest snapshots, added pre-authorization cleanup plan review, and reported actual per-snapshot deletion results.
+- **v0.2.1 — Safer Defaults:** Turned **Prune Snapper Snapshots** off by default.
 
 ## License
 
