@@ -6,8 +6,14 @@ ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
 
 # Keep the Omarchy Papercraft icon template in sync so SystemOP follows theme switches live.
 if [ -f "$ROOT/pkgbuild/systemop.svg.tpl" ]; then
-  mkdir -p "$HOME/.config/omarchy/icons/papercraft"
-  cp "$ROOT/pkgbuild/systemop.svg.tpl" "$HOME/.config/omarchy/icons/papercraft/systemop.svg.tpl"
+  ICON_DIR="$HOME/.config/omarchy/icons/papercraft"
+  ICON_DEST="$ICON_DIR/systemop.svg.tpl"
+  if [ -L "$ICON_DIR" ] || [ -L "$ICON_DEST" ]; then
+    echo "Refusing to overwrite symlink: $ICON_DEST" >&2
+    exit 1
+  fi
+  mkdir -p "$ICON_DIR"
+  cp "$ROOT/pkgbuild/systemop.svg.tpl" "$ICON_DEST"
   if command -v omarchy-theme-set-icons >/dev/null 2>&1; then
     omarchy-theme-set-icons || true
   fi
