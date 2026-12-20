@@ -661,7 +661,7 @@ ApplicationWindow {
                             Layout.fillWidth: true
                             wrapMode: Text.WordWrap
                             font.pixelSize: 11
-                            color: win.textPrimary
+                            color: modelData.mode === "error" ? win.statusRed : win.textPrimary
                             text: {
                                 var label = modelData.config + (modelData.subvolume.length > 0 ? " (" + modelData.subvolume + ")" : "")
                                 if (modelData.mode === "readable") {
@@ -672,6 +672,13 @@ ApplicationWindow {
                                         return qsTr("%1: prune %2 (preserve %3)").arg(label).arg(ids.join(", ")).arg(modelData.preserveCount)
                                     }
                                     return qsTr("%1: nothing to prune (%2 preserved)").arg(label).arg(modelData.preserveCount)
+                                }
+                                if (modelData.mode === "error") {
+                                    if (modelData.errorReason === "boot_state_unknown")
+                                        return qsTr("%1: cannot verify active/booted snapshot — pruning blocked").arg(label)
+                                    if (modelData.errorReason === "unknown_subvol")
+                                        return qsTr("%1: cannot verify Snapper subvolume — pruning blocked").arg(label)
+                                    return qsTr("%1: failed to inspect snapshots safely — pruning blocked").arg(label)
                                 }
                                 return qsTr("%1: requires read-only admin preview before deletion can be confirmed").arg(label)
                             }

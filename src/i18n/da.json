@@ -84,6 +84,9 @@
   "%1: prune %2 (preserve %3)": "%1: slet %2 (bevarer %3)",
   "%1: nothing to prune (%2 preserved)": "%1: intet at slette (%2 bevares)",
   "%1: requires read-only admin preview before deletion can be confirmed": "%1: kræver skrivebeskyttet administratorforhåndsvisning før sletning kan bekræftes",
+  "%1: cannot verify active/booted snapshot — pruning blocked": "%1: kan ikke verificere aktivt/opstartet snapshot — oprydning blokeret",
+  "%1: cannot verify Snapper subvolume — pruning blocked": "%1: kan ikke verificere Snapper-subvolume — oprydning blokeret",
+  "%1: failed to inspect snapshots safely — pruning blocked": "%1: kunne ikke inspicere snapshots sikkert — oprydning blokeret",
   "Load Preview (Admin)": "Indlæs forhåndsvisning (Admin)",
   "Cancel": "Annuller",
   "Confirm & Delete": "Bekræft og slet"

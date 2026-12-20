@@ -72,7 +72,8 @@ private slots:
 
         const QString planScript = Backend::buildSnapshotPlanScript({"root"});
         QVERIFY(planScript.contains("SELECTED_CONFIGS=('root')"));
-        QVERIFY(planScript.contains("--columns number,cleanup,userdata"));
+        QVERIFY(planScript.contains("--columns number,active,default,cleanup,userdata"));
+        QVERIFY(planScript.contains("detect_booted_snapshot"));
         QVERIFY(planScript.contains("important=yes"));
         QVERIFY(!planScript.contains("delete"));
 
@@ -92,7 +93,9 @@ private slots:
         const QString postScript = Backend::buildPostUpdateScript();
         QVERIFY(postScript.contains("yay -Sua"));
         QVERIFY(postScript.contains("omarchy-migrate"));
+        QVERIFY(postScript.contains("post_ok"));
         QVERIFY(postScript.contains("omarchy.system-update clear"));
+        QVERIFY(postScript.contains("@@STEP:sys_update:WARN:"));
         QVERIFY(postScript.contains("@@REBOOT_REQUIRED"));
     }
 

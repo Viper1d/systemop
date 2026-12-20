@@ -157,6 +157,7 @@ private:
     bool m_cancelled = false;
     bool m_rebootRecommended = false;
     bool m_runPostUpdate = false;
+    bool m_sysUpdateSucceeded = false;
     int m_phase = 0; // 0 = none, 1 = user tasks, 2 = root tasks, 3 = post-update user tasks
     QStringList m_pendingRootIds;
     double m_progress = 0.0;

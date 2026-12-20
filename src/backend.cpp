@@ -144,6 +144,13 @@ Backend::Backend(QObject *parent) : QObject(parent) {
                 entry.insert("manualCount", parts.size() > 4 ? parts[4].toInt() : 0);
                 entry.insert("latestAuto", parts.size() > 5 ? parts[5].trimmed() : QString());
                 entry.insert("subvolume", parts.size() > 6 ? parts[6].trimmed() : QString());
+            } else if (mode == "error") {
+                entry.insert("deleteIds", QStringList{});
+                entry.insert("preserveCount", 0);
+                entry.insert("manualCount", 0);
+                entry.insert("latestAuto", QString());
+                entry.insert("subvolume", parts.size() > 2 ? parts[2].trimmed() : QString());
+                entry.insert("errorReason", parts.size() > 3 ? parts[3].trimmed() : QString());
             } else {
                 entry.insert("deleteIds", QStringList{});
                 entry.insert("preserveCount", 0);
@@ -192,14 +199,38 @@ Backend::Backend(QObject *parent) : QObject(parent) {
         }
 
         if (exitStatus != QProcess::NormalExit) {
+            if (m_phase == 2) {
+                for (const QString &id : m_pendingRootIds) {
+                    const int idx = findTaskIndex(id);
+                    if (idx >= 0 && (m_tasks[idx].status == "idle" || m_tasks[idx].status == "running"))
+                        setTaskState(id, "error", tr("Failed"));
+                }
+            }
             finishMaintenance(false, tr("Maintenance process terminated unexpectedly."));
+            return;
+        }
+
+        if (m_phase == 2 && exitCode != 0) {
+            for (const QString &id : m_pendingRootIds) {
+                const int idx = findTaskIndex(id);
+                if (idx >= 0 && (m_tasks[idx].status == "idle" || m_tasks[idx].status == "running"))
+                    setTaskState(id, "error", tr("Failed"));
+            }
+            finishMaintenance(false);
             return;
         }
 
         if (m_phase == 1 && !m_pendingRootIds.isEmpty()) {
             runNextPhase();
         } else if (m_phase == 2 && m_runPostUpdate) {
-            runPostUpdatePhase();
+            if (m_sysUpdateSucceeded) {
+                runPostUpdatePhase();
+            } else {
+                const int idx = findTaskIndex(QStringLiteral("sys_update"));
+                if (idx >= 0 && (m_tasks[idx].status == "idle" || m_tasks[idx].status == "running"))
+                    setTaskState(QStringLiteral("sys_update"), "error", tr("Failed"));
+                finishMaintenance(false);
+            }
         } else {
             finishMaintenance(false);
         }
@@ -286,7 +317,7 @@ QVariantList Backend::snapperConfigs() const {
 
 bool Backend::snapshotPlanNeedsPrivilege() const {
     for (const QVariant &v : m_snapshotPlanEntries) {
-        if (v.toMap().value("mode").toString() != "readable")
+        if (v.toMap().value("mode").toString() == "requires_root")
             return true;
     }
     return false;
@@ -297,7 +328,11 @@ bool Backend::snapshotPlanReady() const {
         return false;
     if (m_snapshotPlanEntries.size() != m_selectedSnapperConfigs.size())
         return false;
-    return !snapshotPlanNeedsPrivilege();
+    for (const QVariant &v : m_snapshotPlanEntries) {
+        if (v.toMap().value("mode").toString() != "readable")
+            return false;
+    }
+    return true;
 }
 
 bool Backend::isSnapshotTaskEnabled() const {
@@ -373,14 +408,22 @@ void Backend::processOutputLine(const QString &line) {
             const QString action = parts[2];
             const QString msg = parts.size() > 3 ? parts.mid(3).join(':') : QString();
             if (action == "START") {
+                if (id == "sys_update")
+                    m_sysUpdateSucceeded = false;
                 setTaskState(id, "running", tr("Running..."));
                 m_statusMessage = taskTitle(id);
                 emit statusChanged();
             } else if (action == "DONE") {
+                if (id == "sys_update")
+                    m_sysUpdateSucceeded = true;
                 setTaskState(id, "done", msg.isEmpty() ? tr("Completed") : msg);
             } else if (action == "WARN") {
+                if (id == "sys_update" && m_phase != 3)
+                    m_sysUpdateSucceeded = false;
                 setTaskState(id, "warning", msg.isEmpty() ? tr("Completed with warnings") : msg);
             } else if (action == "ERROR") {
+                if (id == "sys_update")
+                    m_sysUpdateSucceeded = false;
                 setTaskState(id, "error", msg.isEmpty() ? tr("Failed") : msg);
             }
         }
@@ -708,22 +751,135 @@ QString Backend::buildSnapshotPlanScript(const QStringList &selectedConfigs) {
   echo "PLAN_ERROR=snapper_missing"
   exit 0
 fi
-booted_snap="$(sed -n 's#.*rootflags=[^ ]*subvol=[^ ,]*/\.snapshots/\([0-9]*\)/snapshot.*#\1#p' /proc/cmdline 2>/dev/null || true)"
+trim_csv_field() {
+  local v="${1:-}"
+  v="${v//\"/}"
+  v="${v#"${v%%[![:space:]]*}"}"
+  v="${v%"${v##*[![:space:]]}"}"
+  printf "%s" "$v"
+}
+extract_snapshot_id() {
+  local text="$1"
+  local -a ids=()
+  local match id first
+  while [[ "$text" =~ (^|[[:space:],/=])\.snapshots/([0-9]+)/snapshot([[:space:],/]|$) ]]; do
+    match="${BASH_REMATCH[0]}"
+    id="${BASH_REMATCH[2]}"
+    ids+=("$id")
+    text="${text#*"$match"}"
+  done
+  if [ "${#ids[@]}" -eq 0 ]; then return 1; fi
+  first="${ids[0]}"
+  for id in "${ids[@]}"; do [ "$id" = "$first" ] || return 2; done
+  printf "%s" "$first"
+  return 0
+}
+inspect_mount_snapshot() {
+  local target="$1"
+  local fsroot="" mnt_opts="" fs_snap="" opt_snap="" rc=0
+  MOUNT_SNAP_STATE="unknown"
+  MOUNT_SNAP_ID=""
+  command -v findmnt >/dev/null 2>&1 || return 0
+  if ! fsroot="$(findmnt -n -o FSROOT --target "$target" 2>/dev/null)" || [ -z "$fsroot" ]; then return 0; fi
+  mnt_opts="$(findmnt -n -o OPTIONS --target "$target" 2>/dev/null || true)"
+  if [[ "$fsroot" == *".snapshots"* ]]; then
+    if fs_snap="$(extract_snapshot_id "$fsroot")"; then :; else rc=$?; [ "$rc" -ne 0 ] && return 0; fi
+  fi
+  if [[ "$mnt_opts" == *".snapshots"* ]]; then
+    if opt_snap="$(extract_snapshot_id "$mnt_opts")"; then :; else rc=$?; [ "$rc" -ne 0 ] && return 0; fi
+  fi
+  if [ -n "$fs_snap" ] && [ -n "$opt_snap" ] && [ "$fs_snap" != "$opt_snap" ]; then return 0; fi
+  if [ -n "$fs_snap" ]; then MOUNT_SNAP_ID="$fs_snap"; MOUNT_SNAP_STATE="snapshot"
+  elif [ -n "$opt_snap" ]; then MOUNT_SNAP_ID="$opt_snap"; MOUNT_SNAP_STATE="snapshot"
+  else MOUNT_SNAP_STATE="normal"; fi
+}
+detect_booted_snapshot() {
+  local cmdline="" cmd_snap="" rc=0
+  BOOT_STATE="unknown"
+  BOOTED_SNAP=""
+  if [ ! -r /proc/cmdline ]; then return 0; fi
+  if ! cmdline="$(cat /proc/cmdline 2>/dev/null)" || [ -z "$cmdline" ]; then return 0; fi
+  inspect_mount_snapshot "/"
+  if [ "$MOUNT_SNAP_STATE" = "unknown" ]; then return 0; fi
+  if [[ "$cmdline" == *".snapshots"* ]]; then
+    if cmd_snap="$(extract_snapshot_id "$cmdline")"; then :; else rc=$?; [ "$rc" -ne 0 ] && return 0; fi
+  fi
+  if [ -n "$cmd_snap" ] && [ -n "$MOUNT_SNAP_ID" ] && [ "$cmd_snap" != "$MOUNT_SNAP_ID" ]; then return 0; fi
+  if [ -n "$cmd_snap" ]; then BOOTED_SNAP="$cmd_snap"; BOOT_STATE="snapshot"
+  elif [ -n "$MOUNT_SNAP_ID" ]; then BOOTED_SNAP="$MOUNT_SNAP_ID"; BOOT_STATE="snapshot"
+  else BOOT_STATE="normal"; fi
+}
+lookup_config_subvol() {
+  local target_cfg="$1"
+  local configs_csv="$2"
+  local header="" raw_cfg="" raw_subvol="" c_name="" s_val=""
+  header="$(printf "%s\n" "$configs_csv" | head -n 1 | tr -d '\"[:space:]' | tr '[:upper:]' '[:lower:]')"
+  [[ "$header" == config,subvolume* ]] || return 1
+  while IFS=, read -r raw_cfg raw_subvol _; do
+    c_name="$(trim_csv_field "$raw_cfg")"
+    if [ "$c_name" = "$target_cfg" ]; then
+      s_val="$(trim_csv_field "${raw_subvol:-}")"
+      [ -n "$s_val" ] && [[ "$s_val" == /* ]] || return 1
+      while [ "$s_val" != "/" ] && [[ "$s_val" == */ ]]; do s_val="${s_val%/}"; done
+      printf "%s" "$s_val"
+      return 0
+    fi
+  done < <(printf "%s\n" "$configs_csv" | tail -n +2)
+  return 1
+}
+list_configs_out=""
+list_configs_ok=0
+if list_configs_out="$(snapper --csvout list-configs 2>/dev/null)"; then list_configs_ok=1; fi
+detect_booted_snapshot
 for cfg in "${SELECTED_CONFIGS[@]}"; do
-  subvol="$(snapper --csvout list-configs 2>/dev/null | awk -F, -v c="$cfg" 'NR>1 && $1==c {print $2; exit}')"
-  if out="$(snapper --csvout -c "$cfg" list --columns number,cleanup,userdata 2>/dev/null)"; then
+  if [ "$list_configs_ok" -ne 1 ]; then
+    echo "PLAN_CFG=${cfg}|requires_root|"
+    continue
+  fi
+  if ! subvol="$(lookup_config_subvol "$cfg" "$list_configs_out")"; then
+    echo "PLAN_CFG=${cfg}|error||unknown_subvol"
+    continue
+  fi
+  if [ "$subvol" = "/" ] && [ "$BOOT_STATE" = "unknown" ]; then
+    echo "PLAN_CFG=${cfg}|requires_root|${subvol}"
+    continue
+  fi
+  cfg_snap=""
+  if [ "$subvol" != "/" ]; then
+    inspect_mount_snapshot "$subvol"
+    if [ "$MOUNT_SNAP_STATE" = "unknown" ]; then
+      echo "PLAN_CFG=${cfg}|requires_root|${subvol}"
+      continue
+    fi
+    cfg_snap="$MOUNT_SNAP_ID"
+  fi
+  if out="$(snapper --csvout -c "$cfg" list --columns number,active,default,cleanup,userdata 2>/dev/null)"; then
+    header="$(printf "%s\n" "$out" | head -n 1 | tr -d '\"[:space:]' | tr '[:upper:]' '[:lower:]')"
+    if [ "$header" != "number,active,default,cleanup,userdata" ]; then
+      echo "PLAN_CFG=${cfg}|error|${subvol}|list_failed"
+      continue
+    fi
     auto_ids=()
     manual_count=0
-    booted_preserved=0
-    while IFS=, read -r raw_id raw_cleanup raw_userdata; do
-      id="${raw_id//\"/}"
-      id="${id//[[:space:]]/}"
+    protected_count=0
+    while IFS=, read -r raw_id raw_active raw_default raw_cleanup raw_userdata; do
+      id="$(trim_csv_field "$raw_id")"
       [[ "$id" =~ ^[0-9]+$ ]] && [ "$id" -gt 0 ] || continue
-      cleanup="${raw_cleanup//\"/}"
-      cleanup="${cleanup//[[:space:]]/}"
+      active="$(trim_csv_field "${raw_active:-}" | tr '[:upper:]' '[:lower:]')"
+      is_default="$(trim_csv_field "${raw_default:-}" | tr '[:upper:]' '[:lower:]')"
+      cleanup="$(trim_csv_field "${raw_cleanup:-}")"
       userdata="${raw_userdata:-}"
-      if [ "$subvol" = "/" ] && [ -n "$booted_snap" ] && [ "$id" = "$booted_snap" ]; then
-        booted_preserved=$((booted_preserved + 1))
+      if [ "$active" = "yes" ] || [ "$active" = "true" ] || [ "$active" = "1" ] ||
+         [ "$is_default" = "yes" ] || [ "$is_default" = "true" ] || [ "$is_default" = "1" ]; then
+        protected_count=$((protected_count + 1))
+        continue
+      fi
+      if [ "$subvol" = "/" ] && [ "$BOOT_STATE" = "snapshot" ] && [ "$id" = "$BOOTED_SNAP" ]; then
+        protected_count=$((protected_count + 1))
+        continue
+      fi
+      if [ -n "$cfg_snap" ] && [ "$id" = "$cfg_snap" ]; then
+        protected_count=$((protected_count + 1))
         continue
       fi
       if [ "$cleanup" != "number" ] && [ "$cleanup" != "timeline" ]; then
@@ -743,7 +899,7 @@ for cfg in "${SELECTED_CONFIGS[@]}"; do
     count=${#auto_ids[@]}
     latest_auto=""
     del_csv=""
-    preserved=$((manual_count + booted_preserved))
+    preserved=$((manual_count + protected_count))
     if [ "$count" -ge 1 ]; then
       latest_auto="${auto_ids[$((count-1))]}"
       preserved=$((preserved + 1))
@@ -828,20 +984,34 @@ QString Backend::buildPostUpdateScript() {
     return R"sh(set -u
 # Run post-update user steps: AUR updates, pending Omarchy migrations, bar badge clear, and reboot check.
 unset GOROOT GOBIN
+post_ok=1
+post_notes=()
 if command -v yay >/dev/null 2>&1 && pacman -Qem >/dev/null 2>&1; then
   if yay -Qua >/dev/null 2>&1; then
     echo "Updating AUR packages..."
-    yay -Sua --noconfirm --cleanafter --sudo pkexec --ignore gcc14,gcc14-libs 2>&1 || true
+    if ! yay -Sua --noconfirm --cleanafter --sudo pkexec --ignore gcc14,gcc14-libs 2>&1; then
+      echo "AUR upgrade failed"
+      post_ok=0
+      post_notes+=("AUR upgrade failed")
+    fi
   fi
 fi
 if command -v omarchy-migrate >/dev/null 2>&1; then
   if omarchy-migrate --pending >/dev/null 2>&1; then
     echo "Running pending Omarchy migrations..."
-    omarchy-migrate 2>&1 || true
+    if ! omarchy-migrate 2>&1; then
+      echo "Omarchy migrations failed"
+      post_ok=0
+      post_notes+=("migrations failed")
+    fi
   fi
 fi
-if command -v omarchy-shell >/dev/null 2>&1; then
-  omarchy-shell -q omarchy.system-update clear 2>/dev/null || true
+if [ "$post_ok" -eq 1 ]; then
+  if command -v omarchy-shell >/dev/null 2>&1; then
+    omarchy-shell -q omarchy.system-update clear 2>/dev/null || true
+  fi
+else
+  IFS=", "; echo "@@STEP:sys_update:WARN:System updated; ${post_notes[*]}"
 fi
 running_kernel="$(uname -r)"
 if [ ! -f "/usr/lib/modules/$running_kernel/modules.builtin" ] || [ -f "$HOME/.local/state/omarchy/reboot-required" ]; then
@@ -870,6 +1040,7 @@ void Backend::executeMaintenance() {
     m_cancelled = false;
     m_rebootRecommended = false;
     m_runPostUpdate = false;
+    m_sysUpdateSucceeded = false;
     m_phase = 0;
     m_progress = 0.0;
     m_outputBuffer.clear();
