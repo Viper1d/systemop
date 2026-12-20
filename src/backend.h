@@ -92,6 +92,7 @@ public:
     static QStringList sanitizeSnapperConfigs(const QStringList &configs);
     static QVariantList sanitizeApprovedSnapshotPlan(const QVariantList &entries);
     static bool isTrustedHelper(const QString &path);
+    static bool isCompatibleHelper(const QString &path, const QString &expectedApi = QStringLiteral("2"));
     static QStringList buildRootMaintenanceArgs(const QStringList &taskIds, const QVariantList &approvedSnapshotPlan = {});
     static QString buildSnapshotPlanScript(const QStringList &selectedConfigs);
     static QString buildUserScript(const QStringList &taskIds);

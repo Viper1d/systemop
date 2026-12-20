@@ -15,6 +15,7 @@
 namespace {
 constexpr const char *kSnapshotPreviewHelper = "/usr/lib/systemop/systemop-snapshot-preview";
 constexpr const char *kMaintenanceHelper = "/usr/lib/systemop/systemop-maintenance";
+constexpr const char *kHelperApiVersion = "2";
 }
 
 Backend::Backend(QObject *parent) : QObject(parent) {
@@ -563,6 +564,11 @@ void Backend::requestPrivilegedSnapshotPlan() {
         emit statusChanged();
         return;
     }
+    if (!isCompatibleHelper(helper, QString::fromLatin1(kHelperApiVersion))) {
+        m_statusMessage = tr("Outdated root preview helper (%1) — reinstall helpers or update systemop.").arg(helper);
+        emit statusChanged();
+        return;
+    }
 
     const QStringList safeConfigs = sanitizeSnapperConfigs(m_selectedSnapperConfigs);
     if (safeConfigs.isEmpty())
@@ -718,6 +724,22 @@ bool Backend::isTrustedHelper(const QString &path) {
     return true;
 }
 
+bool Backend::isCompatibleHelper(const QString &path, const QString &expectedApi) {
+    if (!isTrustedHelper(path))
+        return false;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly | QIODevice::Text))
+        return false;
+    static const QRegularExpression apiRe(QStringLiteral("^# SYSTEMOP_HELPER_API=([0-9]+)$"));
+    for (int i = 0; i < 20 && !file.atEnd(); ++i) {
+        const QString line = QString::fromUtf8(file.readLine()).trimmed();
+        const QRegularExpressionMatch match = apiRe.match(line);
+        if (match.hasMatch())
+            return match.captured(1) == expectedApi;
+    }
+    return false;
+}
+
 QStringList Backend::buildRootMaintenanceArgs(const QStringList &taskIds, const QVariantList &approvedSnapshotPlan) {
     QStringList args;
     if (taskIds.contains("sys_update"))
@@ -781,7 +803,7 @@ inspect_mount_snapshot() {
   MOUNT_SNAP_ID=""
   command -v findmnt >/dev/null 2>&1 || return 0
   if ! fsroot="$(findmnt -n -o FSROOT --target "$target" 2>/dev/null)" || [ -z "$fsroot" ]; then return 0; fi
-  mnt_opts="$(findmnt -n -o OPTIONS --target "$target" 2>/dev/null || true)"
+  if ! mnt_opts="$(findmnt -n -o OPTIONS --target "$target" 2>/dev/null)" || [ -z "$mnt_opts" ]; then return 0; fi
   if [[ "$fsroot" == *".snapshots"* ]]; then
     if fs_snap="$(extract_snapshot_id "$fsroot")"; then :; else rc=$?; [ "$rc" -ne 0 ] && return 0; fi
   fi
@@ -814,12 +836,16 @@ lookup_config_subvol() {
   local configs_csv="$2"
   local header="" raw_cfg="" raw_subvol="" c_name="" s_val=""
   header="$(printf "%s\n" "$configs_csv" | head -n 1 | tr -d '\"[:space:]' | tr '[:upper:]' '[:lower:]')"
-  [[ "$header" == config,subvolume* ]] || return 1
+  [[ "$header" == config,subvolume* ]] || return 2
   while IFS=, read -r raw_cfg raw_subvol _; do
     c_name="$(trim_csv_field "$raw_cfg")"
+    if [ -z "$c_name" ]; then
+      [ -n "$(trim_csv_field "${raw_subvol:-}")" ] && return 2
+      continue
+    fi
     if [ "$c_name" = "$target_cfg" ]; then
       s_val="$(trim_csv_field "${raw_subvol:-}")"
-      [ -n "$s_val" ] && [[ "$s_val" == /* ]] || return 1
+      [ -n "$s_val" ] && [[ "$s_val" == /* ]] || return 2
       while [ "$s_val" != "/" ] && [[ "$s_val" == */ ]]; do s_val="${s_val%/}"; done
       printf "%s" "$s_val"
       return 0
@@ -1102,6 +1128,12 @@ void Backend::runNextPhase() {
         for (const QString &id : m_pendingRootIds)
             setTaskState(id, "error", tr("Trusted root helper not installed"));
         finishMaintenance(false, tr("Trusted root maintenance helper missing (%1).").arg(helper));
+        return;
+    }
+    if (!isCompatibleHelper(helper, QString::fromLatin1(kHelperApiVersion))) {
+        for (const QString &id : m_pendingRootIds)
+            setTaskState(id, "error", tr("Outdated root helper"));
+        finishMaintenance(false, tr("Outdated root maintenance helper (%1) — reinstall helpers or update systemop.").arg(helper));
         return;
     }
 
