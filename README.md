@@ -31,8 +31,8 @@ Designed for **Omarchy** (Arch Linux + Hyprland).
 Download the latest `.pkg.tar.zst` package from the [Releases](https://github.com/Viper1d/systemop/releases/latest) page and install it with `pacman`:
 
 ```sh
-curl -fLO https://github.com/Viper1d/systemop/releases/latest/download/systemop-1.0.1-1-x86_64.pkg.tar.zst
-sudo pacman -U systemop-1.0.1-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Viper1d/systemop/releases/latest/download/systemop-1.0.2-1-x86_64.pkg.tar.zst
+sudo pacman -U systemop-1.0.2-1-x86_64.pkg.tar.zst
 ```
 
 Verify the download with the published checksums if desired:
@@ -85,6 +85,10 @@ Launch **SystemOP** from your Omarchy app launcher or run `systemop` from a term
 
 ## Latest Changes & Updates
 
+- **v1.0.2 — Pacman Conflict Fix & Actionable Upgrade Errors:**
+  - Removed the obsolete `pinta` -> `--needed dotnet-runtime-10.0` injection in `helpers/systemop-maintenance` that conflicted with `dotnet-runtime` (which provides and conflicts with `dotnet-runtime-10.0`) and caused `--noconfirm` upgrades to abort.
+  - Pinned `LC_ALL=C` on `pacman -Syu` (matching `omarchy-update-system-pkgs`) and surfaced clearer error hints on failure (`pacman package conflict — run omarchy update`, `pacman file conflict — run omarchy update`, `pacman database locked — see Log`, or `pacman upgrade failed — see Log`).
+  - Silenced shellcheck SC2329 on the `EXIT` trap helper in `helpers/systemop-maintenance`.
 - **v1.0.1 — Omarchy 4.6.3 / 4.7 RC Compatibility & Boot Verification:**
   - Bumped trusted helper API to `SYSTEMOP_HELPER_API=3` (in sync with `omarchy-systemop-plugin` v1.0.3) and added full `systemd-boot` and dual-loader snapshot sync & verification (`omarchy-boot-sync sync` / `verify`).
   - Aligned updates with Omarchy `4.6.3` and upcoming `4.7 RC`: acquires `omarchy-update-lock`, fails fast on `/var/lib/pacman/db.lck`, pauses/resumes `archlinux-keyring-wkd-sync.timer`, runs `omarchy-update-repo-priority`, refreshes keyrings fail-closed via `omarchy-update-keyring`, verifies the boot chain via `omarchy-update-boot` before offering reboot, filters repo-origin foreign packages + checks `omarchy-pkg-aur-accessible` before AUR upgrades, restarts the shell ahead of pending migrations, and checks `pacman -Qo` + deleted `Hyprland` executables for reboot detection.
