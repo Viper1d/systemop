@@ -11,9 +11,9 @@ One-click system maintenance, cache cleanup, package & firmware updates, and Sna
 
 - **Live Telemetry:** Disk usage (`/` and `/boot`), pending official + AUR updates, cache sizes, systemd service health, and orphan count.
 - **User & Browser Cache Cleanup:** Clears Chrome disk/code caches (without touching profiles), `tracker3`, Omarchy image-selector & stale keybindings temp files, `yay`, `mise`, `pip`, and thumbnail caches, and prunes old Omarchy `mise` tool versions without touching personal tools.
-- **Omarchy-Safe Updates:** Creates a pre-update Snapper snapshot, refreshes keyrings (`omarchy-keyring` & `archlinux-keyring`), runs `OMARCHY_UPDATE_PACMAN=1 pacman -Syu` in a systemd scope, removes orphaned packages, updates AUR packages and `mise` tools, runs pending Omarchy migrations, and checks firmware (`fwupdmgr`).
+- **Omarchy-Safe Updates:** Acquires `omarchy-update-lock`, creates a pre-update Snapper snapshot (verifying the `systemd-boot` entry when managed), runs `omarchy-update-repo-priority` (Omarchy 4.7+), refreshes keyrings fail-closed via `omarchy-update-keyring`, runs `OMARCHY_UPDATE_PACMAN=1 pacman -Syu` in a systemd scope, removes orphaned packages, verifies the boot chain (`omarchy-update-boot` / `omarchy-boot-sync verify`), updates AUR packages (skipping repo-origin foreign packages) and `mise` tools, runs pending Omarchy migrations, and checks firmware (`fwupdmgr`).
 - **Pacman & Journal Cleanup:** Clears cached pacman packages (`paccache -rk0` / `paccache -ruk0`) and vacuums systemd journals (`7d` / `50 MB`).
-- **Snapshot Pruning *(off by default)*:** Scoped to explicitly selected Snapper configurations (defaults to `root` only), prunes only older automatic (`number`/`timeline`) snapshots while preserving manual snapshots, `important=yes`, the booted snapshot, and the latest automatic snapshot. Requires a read-only preview and confirmation of the exact snapshot IDs before deletion, rechecks for plan drift at execution time, reports actual deletion results, and syncs Limine boot entries (`limine-snapper-sync`).
+- **Snapshot Pruning *(off by default)*:** Scoped to explicitly selected Snapper configurations (defaults to `root` only), prunes only older automatic (`number`/`timeline`) snapshots while preserving manual snapshots, `important=yes`, the booted snapshot, and the latest automatic snapshot. Requires a read-only preview and confirmation of the exact snapshot IDs before deletion, rechecks for plan drift at execution time, reports actual deletion results, and syncs managed boot entries (`systemd-boot` and/or Limine).
 - **SSD TRIM & System Health:** Runs `fstrim -av` and verifies `btrfs device stats /`, `pacman -Dk`, and systemd units.
 - **Omarchy Native & Hardened Privilege Boundary:** Live theme accent, Hyprland corner rounding, themed Papercraft app icon, live language switching (`en`, `sv`, `da`), and trusted root-owned helpers under `/usr/lib/systemop/` (`systemop-snapshot-preview` for read-only previews and `systemop-maintenance` for maintenance) — no user-writable temporary scripts are ever executed under `pkexec`.
 
@@ -31,8 +31,8 @@ Designed for **Omarchy** (Arch Linux + Hyprland).
 Download the latest `.pkg.tar.zst` package from the [Releases](https://github.com/Viper1d/systemop/releases/latest) page and install it with `pacman`:
 
 ```sh
-curl -fLO https://github.com/Viper1d/systemop/releases/latest/download/systemop-1.0.0-1-x86_64.pkg.tar.zst
-sudo pacman -U systemop-1.0.0-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Viper1d/systemop/releases/latest/download/systemop-1.0.1-1-x86_64.pkg.tar.zst
+sudo pacman -U systemop-1.0.1-1-x86_64.pkg.tar.zst
 ```
 
 Verify the download with the published checksums if desired:
@@ -85,6 +85,10 @@ Launch **SystemOP** from your Omarchy app launcher or run `systemop` from a term
 
 ## Latest Changes & Updates
 
+- **v1.0.1 — Omarchy 4.6.3 / 4.7 RC Compatibility & Boot Verification:**
+  - Bumped trusted helper API to `SYSTEMOP_HELPER_API=3` (in sync with `omarchy-systemop-plugin` v1.0.3) and added full `systemd-boot` and dual-loader snapshot sync & verification (`omarchy-boot-sync sync` / `verify`).
+  - Aligned updates with Omarchy `4.6.3` and upcoming `4.7 RC`: acquires `omarchy-update-lock`, fails fast on `/var/lib/pacman/db.lck`, pauses/resumes `archlinux-keyring-wkd-sync.timer`, runs `omarchy-update-repo-priority`, refreshes keyrings fail-closed via `omarchy-update-keyring`, verifies the boot chain via `omarchy-update-boot` before offering reboot, filters repo-origin foreign packages + checks `omarchy-pkg-aur-accessible` before AUR upgrades, restarts the shell ahead of pending migrations, and checks `pacman -Qo` + deleted `Hyprland` executables for reboot detection.
+  - Added CSV quote stripping for `snapper --csvout list-configs` and Danish/Swedish translations for update-lock contention notices.
 - **v1.0.0 — First Stable Release:** Consolidates the hardened root-owned helper architecture, mandatory Snapper preview & plan-drift protection, Omarchy-safe maintenance flow, live theme/language integration, and updated UI screenshot.
 - **v0.2.4 — Trusted Root-Owned Helpers:** Removed temporary user-writable `pkexec` scripts and shipped separate root-owned helpers in `/usr/lib/systemop/` (`systemop-snapshot-preview` for read-only preview and `systemop-maintenance` for maintenance), verified via `lstat()` for `root:root` ownership and non-group/world-writable permissions before invoking `pkexec`.
 - **v0.2.3 — Mandatory Preview & Plan Drift Recheck:** Blocked snapshot deletion until all selected configurations are previewed (adding **Load Preview (Admin)** for root-only configs), enforced deletion of approved snapshot IDs only, and aborted with a fresh confirmation request if the eligible snapshot set changes before execution.

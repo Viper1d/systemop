@@ -15,7 +15,7 @@
 namespace {
 constexpr const char *kSnapshotPreviewHelper = "/usr/lib/systemop/systemop-snapshot-preview";
 constexpr const char *kMaintenanceHelper = "/usr/lib/systemop/systemop-maintenance";
-constexpr const char *kHelperApiVersion = "2";
+constexpr const char *kHelperApiVersion = "3";
 }
 
 Backend::Backend(QObject *parent) : QObject(parent) {
@@ -470,7 +470,7 @@ echo "FAILED_UNITS=$((failed_sys + failed_usr))"
 orphans=$(pacman -Qdtq 2>/dev/null | wc -l || echo 0)
 echo "ORPHANS=$orphans"
 if command -v snapper >/dev/null 2>&1; then
-  snap_cfgs="$(snapper --csvout list-configs 2>/dev/null | awk -F, 'NR>1 && $1 ~ /^[A-Za-z0-9._-]+$/ {print $1 ":" $2}' | paste -sd ';' -)"
+  snap_cfgs="$(snapper --csvout list-configs 2>/dev/null | awk -F, 'NR>1 {gsub(/"/, "", $1); gsub(/"/, "", $2); if ($1 ~ /^[A-Za-z0-9._-]+$/) print $1 ":" $2}' | paste -sd ';' -)"
   echo "SNAPPER_CONFIGS=${snap_cfgs}"
 else
   echo "SNAPPER_CONFIGS="
@@ -1008,22 +1008,75 @@ fi
 
 QString Backend::buildPostUpdateScript() {
     return R"sh(set -u
-# Run post-update user steps: AUR updates, pending Omarchy migrations, bar badge clear, and reboot check.
+# Run post-update user steps: AUR updates (skipping repo-origin foreign packages),
+# pending Omarchy migrations, bar badge clear, and reboot check.
 unset GOROOT GOBIN
+is_repo_origin() {
+  local validated="$1" packager="$2"
+  if [ "$validated" != "None" ]; then return 0; fi
+  case "${packager,,}" in
+    "omarchy "*|"omarchy<"*|*@omarchy.org\>|"arch linux"*|*@archlinux.org\>|*@archlinuxarm.org\>) return 0 ;;
+  esac
+  return 1
+}
 post_ok=1
 post_notes=()
-if command -v yay >/dev/null 2>&1 && pacman -Qem >/dev/null 2>&1; then
-  if yay -Qua >/dev/null 2>&1; then
-    echo "Updating AUR packages..."
-    if ! yay -Sua --noconfirm --cleanafter --sudo pkexec --ignore gcc14,gcc14-libs 2>&1; then
-      echo "AUR upgrade failed"
-      post_ok=0
-      post_notes+=("AUR upgrade failed")
+if command -v yay >/dev/null 2>&1; then
+  foreign_info="$(COLUMNS=0 LC_ALL=C pacman -Qmi 2>/dev/null || true)"
+  if [ -n "$foreign_info" ]; then
+    pkg_name=""; pkg_packager=""; pkg_reason=""; pkg_validated=""
+    eligible_explicit=(); skipped_repo=()
+    record_foreign_pkg() {
+      [ -n "$pkg_name" ] || return 0
+      if is_repo_origin "$pkg_validated" "$pkg_packager"; then
+        skipped_repo+=("$pkg_name")
+      elif [ "$pkg_reason" = "Explicitly installed" ]; then
+        eligible_explicit+=("$pkg_name")
+      fi
+      pkg_name=""; pkg_packager=""; pkg_reason=""; pkg_validated=""
+    }
+    while IFS= read -r line; do
+      if [ -z "$line" ]; then
+        record_foreign_pkg
+      elif [[ "$line" =~ ^(Name|Packager|Install\ Reason|Validated\ By)[[:space:]]+:[[:space:]]*(.*)$ ]]; then
+        case "${BASH_REMATCH[1]}" in
+          Name) record_foreign_pkg; pkg_name="${BASH_REMATCH[2]}" ;;
+          Packager) pkg_packager="${BASH_REMATCH[2]}" ;;
+          "Install Reason") pkg_reason="${BASH_REMATCH[2]}" ;;
+          "Validated By") pkg_validated="${BASH_REMATCH[2]}" ;;
+        esac
+      fi
+    done <<< "$foreign_info"
+    record_foreign_pkg
+    if [ "${#eligible_explicit[@]}" -gt 0 ]; then
+      skipped_list=""
+      if [ "${#skipped_repo[@]}" -gt 0 ]; then
+        skipped_list="$(IFS=,; printf "%s" "${skipped_repo[*]}")"
+        echo "Skipping repo-origin foreign packages for AUR: ${skipped_repo[*]}"
+      fi
+      if ! command -v omarchy-pkg-aur-accessible >/dev/null 2>&1 || omarchy-pkg-aur-accessible 2>/dev/null; then
+        ignore_pkgs="gcc14,gcc14-libs${skipped_list:+,$skipped_list}"
+        if yay -Qua --ignore "$ignore_pkgs" >/dev/null 2>&1; then
+          echo "Updating AUR packages..."
+          if ! yay -Sua --noconfirm --cleanafter --sudo pkexec --ignore "$ignore_pkgs" 2>&1; then
+            echo "AUR upgrade failed"
+            post_ok=0
+            post_notes+=("AUR upgrade failed")
+          fi
+        fi
+      else
+        echo "AUR is currently unavailable — skipping AUR updates"
+        post_ok=0
+        post_notes+=("AUR unavailable")
+      fi
     fi
   fi
 fi
 if command -v omarchy-migrate >/dev/null 2>&1; then
   if omarchy-migrate --pending >/dev/null 2>&1; then
+    if command -v omarchy-restart-shell >/dev/null 2>&1; then
+      omarchy-restart-shell 2>&1 || true
+    fi
     echo "Running pending Omarchy migrations..."
     if ! omarchy-migrate 2>&1; then
       echo "Omarchy migrations failed"
@@ -1040,7 +1093,21 @@ else
   IFS=", "; echo "@@STEP:sys_update:WARN:System updated; ${post_notes[*]}"
 fi
 running_kernel="$(uname -r)"
-if [ ! -f "/usr/lib/modules/$running_kernel/modules.builtin" ] || [ -f "$HOME/.local/state/omarchy/reboot-required" ]; then
+reboot_needed=0
+if [ ! -f "/usr/lib/modules/$running_kernel/modules.builtin" ] || ! pacman -Qo -- "/usr/lib/modules/$running_kernel/modules.builtin" >/dev/null 2>&1; then
+  reboot_needed=1
+elif [ -f "$HOME/.local/state/omarchy/reboot-required" ]; then
+  reboot_needed=1
+else
+  while IFS= read -r hypr_pid; do
+    [ -n "$hypr_pid" ] || continue
+    if [[ "$(readlink "/proc/$hypr_pid/exe" 2>/dev/null || true)" == *"(deleted)"* ]]; then
+      reboot_needed=1
+      break
+    fi
+  done < <(pgrep -x Hyprland 2>/dev/null || true)
+fi
+if [ "$reboot_needed" -eq 1 ]; then
   echo "@@REBOOT_REQUIRED"
 fi
 )sh";
@@ -1143,6 +1210,17 @@ void Backend::runNextPhase() {
         return;
     }
 
+    const QString updateLock = m_pendingRootIds.contains("sys_update")
+        ? QStandardPaths::findExecutable("omarchy-update-lock")
+        : QString();
+    if (!updateLock.isEmpty()) {
+        if (QProcess::execute(updateLock, {"run", "/usr/bin/true"}) != 0) {
+            setTaskState("sys_update", "error", tr("Another Omarchy update is already running"));
+            finishMaintenance(false, tr("Another Omarchy update is already running."));
+            return;
+        }
+    }
+
     const QString omarchyShell = QStandardPaths::findExecutable("omarchy-shell");
     if (!omarchyShell.isEmpty()) {
         QProcess::execute(omarchyShell, {
@@ -1159,14 +1237,27 @@ void Backend::runNextPhase() {
     QStringList pkexecArgs;
     pkexecArgs.append(helper);
     pkexecArgs.append(helperArgs);
-    m_workerProcess.start(pkexec, pkexecArgs);
+    if (!updateLock.isEmpty()) {
+        QStringList lockArgs;
+        lockArgs.append(QStringLiteral("run"));
+        lockArgs.append(pkexec);
+        lockArgs.append(pkexecArgs);
+        m_workerProcess.start(updateLock, lockArgs);
+    } else {
+        m_workerProcess.start(pkexec, pkexecArgs);
+    }
 }
 
 void Backend::runPostUpdatePhase() {
     m_phase = 3;
     m_statusMessage = tr("Finalizing AUR, migrations, and status checks...");
     emit statusChanged();
-    m_workerProcess.start("/bin/bash", {"-c", buildPostUpdateScript()});
+    const QString updateLock = QStandardPaths::findExecutable("omarchy-update-lock");
+    if (!updateLock.isEmpty()) {
+        m_workerProcess.start(updateLock, {"run", "/bin/bash", "-c", buildPostUpdateScript()});
+    } else {
+        m_workerProcess.start("/bin/bash", {"-c", buildPostUpdateScript()});
+    }
 }
 
 void Backend::cancelMaintenance() {

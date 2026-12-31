@@ -89,5 +89,7 @@
   "%1: failed to inspect snapshots safely — pruning blocked": "%1: kunne ikke inspicere snapshots sikkert — oprydning blokeret",
   "Load Preview (Admin)": "Indlæs forhåndsvisning (Admin)",
   "Cancel": "Annuller",
-  "Confirm & Delete": "Bekræft og slet"
+  "Confirm & Delete": "Bekræft og slet",
+  "Another Omarchy update is already running": "En anden Omarchy-opdatering kører allerede",
+  "Another Omarchy update is already running.": "En anden Omarchy-opdatering kører allerede."
 }

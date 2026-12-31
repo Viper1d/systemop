@@ -91,11 +91,16 @@ private slots:
         QVERIFY(Backend::isTrustedHelper("/usr/bin/bash"));
 
         const QString postScript = Backend::buildPostUpdateScript();
+        QVERIFY(postScript.contains("is_repo_origin"));
+        QVERIFY(postScript.contains("omarchy-pkg-aur-accessible"));
         QVERIFY(postScript.contains("yay -Sua"));
+        QVERIFY(postScript.contains("omarchy-restart-shell"));
         QVERIFY(postScript.contains("omarchy-migrate"));
         QVERIFY(postScript.contains("post_ok"));
         QVERIFY(postScript.contains("omarchy.system-update clear"));
         QVERIFY(postScript.contains("@@STEP:sys_update:WARN:"));
+        QVERIFY(postScript.contains("pacman -Qo"));
+        QVERIFY(postScript.contains("Hyprland"));
         QVERIFY(postScript.contains("@@REBOOT_REQUIRED"));
     }
 
