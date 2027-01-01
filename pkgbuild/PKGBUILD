@@ -1,5 +1,5 @@
 pkgname=systemop
-pkgver=1.0.2
+pkgver=1.0.3
 pkgrel=1
 pkgdesc='One-click system maintenance, cleanup, updates, and snapshot pruning for Omarchy'
 url='https://github.com/Viper1d/systemop'

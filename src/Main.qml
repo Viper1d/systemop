@@ -119,6 +119,7 @@ ApplicationWindow {
                         color: win.textPrimary
                     }
                     Text {
+                        textFormat: Text.PlainText
                         text: qsTr("Omarchy %1 · Kernel %2").arg(backend.omarchyVersion).arg(backend.kernelVersion)
                         font.pixelSize: 12
                         color: win.textMuted
@@ -516,6 +517,7 @@ ApplicationWindow {
                                         Text {
                                             id: cfgPillText
                                             anchors.centerIn: parent
+                                            textFormat: Text.PlainText
                                             text: (cfgPill.modelData.selected ? "✓ " : "") + cfgPill.modelData.name
                                                   + (cfgPill.modelData.subvolume.length > 0 ? " (" + cfgPill.modelData.subvolume + ")" : "")
                                             font.pixelSize: 11
@@ -559,6 +561,7 @@ ApplicationWindow {
 
                             Text {
                                 visible: modelData.detail.length > 0
+                                textFormat: Text.PlainText
                                 text: modelData.detail
                                 font.pixelSize: 12
                                 font.bold: modelData.status !== "idle"
@@ -659,6 +662,7 @@ ApplicationWindow {
                         Text {
                             required property var modelData
                             Layout.fillWidth: true
+                            textFormat: Text.PlainText
                             wrapMode: Text.WordWrap
                             font.pixelSize: 11
                             color: modelData.mode === "error" ? win.statusRed : win.textPrimary
@@ -770,6 +774,7 @@ ApplicationWindow {
                             width: logFlick.width
                             readOnly: true
                             selectByMouse: true
+                            textFormat: TextEdit.PlainText
                             wrapMode: TextEdit.WrapAnywhere
                             font.family: "monospace"
                             font.pixelSize: 11
@@ -795,6 +800,7 @@ ApplicationWindow {
 
                 Text {
                     Layout.fillWidth: true
+                    textFormat: Text.PlainText
                     text: backend.statusMessage.length > 0
                           ? backend.statusMessage
                           : qsTr("Press Space to run selected tasks · ? for shortcuts")

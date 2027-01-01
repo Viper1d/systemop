@@ -31,8 +31,8 @@ Designed for **Omarchy** (Arch Linux + Hyprland).
 Download the latest `.pkg.tar.zst` package from the [Releases](https://github.com/Viper1d/systemop/releases/latest) page and install it with `pacman`:
 
 ```sh
-curl -fLO https://github.com/Viper1d/systemop/releases/latest/download/systemop-1.0.2-1-x86_64.pkg.tar.zst
-sudo pacman -U systemop-1.0.2-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Viper1d/systemop/releases/latest/download/systemop-1.0.3-1-x86_64.pkg.tar.zst
+sudo pacman -U systemop-1.0.3-1-x86_64.pkg.tar.zst
 ```
 
 Verify the download with the published checksums if desired:
@@ -85,6 +85,9 @@ Launch **SystemOP** from your Omarchy app launcher or run `systemop` from a term
 
 ## Latest Changes & Updates
 
+- **v1.0.3 — Omarchy 4.6.3/4.7 RC Hardening, PlainText Safety & i18n Parity:**
+  - Hardened `helpers/systemop-maintenance` (synced with `omarchy-systemop-plugin` v1.0.5) to pass `OMARCHY_PATH` when invoking `omarchy-update-keyring` and `omarchy-update-boot` under `pkexec` (fixing `aarch64` keyring fallback) and expanded boot-hook failure detection to catch both `4.6.3-1` (`Boot hook ... failed`, `mkinitcpio failed for kernel`) and `4.7 RC` messages.
+  - Added `Text.PlainText` / `TextEdit.PlainText` on dynamic UI fields in `Main.qml`, completed Danish/Swedish translations for helper trust/API error notices (and removed stale temporary-script keys), and added `isCompatibleHelper` unit tests.
 - **v1.0.2 — Pacman Conflict Fix & Actionable Upgrade Errors:**
   - Removed the obsolete `pinta` -> `--needed dotnet-runtime-10.0` injection in `helpers/systemop-maintenance` that conflicted with `dotnet-runtime` (which provides and conflicts with `dotnet-runtime-10.0`) and caused `--noconfirm` upgrades to abort.
   - Pinned `LC_ALL=C` on `pacman -Syu` (matching `omarchy-update-system-pkgs`) and surfaced clearer error hints on failure (`pacman package conflict — run omarchy update`, `pacman file conflict — run omarchy update`, `pacman database locked — see Log`, or `pacman upgrade failed — see Log`).

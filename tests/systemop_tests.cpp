@@ -88,7 +88,10 @@ private slots:
         fake.close();
         QVERIFY(QFile::setPermissions(untrusted, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         QVERIFY(!Backend::isTrustedHelper(untrusted));
+        QVERIFY(!Backend::isCompatibleHelper(untrusted, QStringLiteral("3")));
         QVERIFY(Backend::isTrustedHelper("/usr/bin/bash"));
+        QVERIFY(!Backend::isCompatibleHelper("/usr/bin/bash", QStringLiteral("3")));
+        QVERIFY(!Backend::isCompatibleHelper("/usr/bin/bash", QStringLiteral("2")));
 
         const QString postScript = Backend::buildPostUpdateScript();
         QVERIFY(postScript.contains("is_repo_origin"));
