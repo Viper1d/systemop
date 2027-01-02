@@ -15,7 +15,7 @@
 namespace {
 constexpr const char *kSnapshotPreviewHelper = "/usr/lib/systemop/systemop-snapshot-preview";
 constexpr const char *kMaintenanceHelper = "/usr/lib/systemop/systemop-maintenance";
-constexpr const char *kHelperApiVersion = "3";
+constexpr const char *kHelperApiVersion = "4";
 }
 
 Backend::Backend(QObject *parent) : QObject(parent) {
@@ -217,6 +217,15 @@ Backend::Backend(QObject *parent) : QObject(parent) {
                 if (idx >= 0 && (m_tasks[idx].status == "idle" || m_tasks[idx].status == "running"))
                     setTaskState(id, "error", tr("Failed"));
             }
+            finishMaintenance(false);
+            return;
+        }
+
+        if (m_phase == 3 && exitCode != 0) {
+            m_rebootRecommended = false;
+            const int idx = findTaskIndex(QStringLiteral("sys_update"));
+            if (idx >= 0 && m_tasks[idx].status != "error")
+                setTaskState(QStringLiteral("sys_update"), "error", tr("Failed"));
             finishMaintenance(false);
             return;
         }
@@ -423,8 +432,10 @@ void Backend::processOutputLine(const QString &line) {
                     m_sysUpdateSucceeded = false;
                 setTaskState(id, "warning", msg.isEmpty() ? tr("Completed with warnings") : msg);
             } else if (action == "ERROR") {
-                if (id == "sys_update")
+                if (id == "sys_update") {
                     m_sysUpdateSucceeded = false;
+                    m_rebootRecommended = false;
+                }
                 setTaskState(id, "error", msg.isEmpty() ? tr("Failed") : msg);
             }
         }
@@ -1009,7 +1020,7 @@ fi
 QString Backend::buildPostUpdateScript() {
     return R"sh(set -u
 # Run post-update user steps: AUR updates (skipping repo-origin foreign packages),
-# pending Omarchy migrations, bar badge clear, and reboot check.
+# pending Omarchy migrations, final boot verification, bar badge clear, and reboot check.
 unset GOROOT GOBIN
 is_repo_origin() {
   local validated="$1" packager="$2"
@@ -1019,8 +1030,37 @@ is_repo_origin() {
   esac
   return 1
 }
+is_trusted_helper() {
+  local path="$1" dir owner mode
+  [ -f "$path" ] && [ ! -L "$path" ] && [ -x "$path" ] || return 1
+  owner="$(stat -c '%u' "$path" 2>/dev/null || echo '')"
+  mode="$(stat -c '%a' "$path" 2>/dev/null || echo '')"
+  [ "$owner" = "0" ] && [[ "$mode" =~ ^[0-7]+$ ]] && [ "$((8#$mode & 022))" -eq 0 ] || return 1
+  dir="$(dirname "$path")"
+  [ -d "$dir" ] && [ ! -L "$dir" ] || return 1
+  owner="$(stat -c '%u' "$dir" 2>/dev/null || echo '')"
+  mode="$(stat -c '%a' "$dir" 2>/dev/null || echo '')"
+  [ "$owner" = "0" ] && [[ "$mode" =~ ^[0-7]+$ ]] && [ "$((8#$mode & 022))" -eq 0 ] || return 1
+  return 0
+}
+is_compatible_helper() {
+  local path="$1" expected="$2" header_api reported_api
+  header_api="$(head -n 20 "$path" 2>/dev/null | sed -n 's/^# SYSTEMOP_HELPER_API=\([0-9][0-9]*\)$/\1/p' | head -n 1)"
+  [ "$header_api" = "$expected" ] || return 1
+  reported_api="$("$path" --api-version 2>/dev/null || true)"
+  [ "$reported_api" = "$expected" ]
+}
+post_log="$(mktemp)"
+cleanup_post_update() {
+  if [ -n "${post_log:-}" ]; then
+    rm -f -- "$post_log" 2>/dev/null || true
+    post_log=""
+  fi
+}
+trap cleanup_post_update EXIT
 post_ok=1
 post_notes=()
+ran_post_changes=0
 if command -v yay >/dev/null 2>&1; then
   foreign_info="$(COLUMNS=0 LC_ALL=C pacman -Qmi 2>/dev/null || true)"
   if [ -n "$foreign_info" ]; then
@@ -1058,7 +1098,10 @@ if command -v yay >/dev/null 2>&1; then
         ignore_pkgs="gcc14,gcc14-libs${skipped_list:+,$skipped_list}"
         if yay -Qua --ignore "$ignore_pkgs" >/dev/null 2>&1; then
           echo "Updating AUR packages..."
-          if ! yay -Sua --noconfirm --cleanafter --sudo pkexec --ignore "$ignore_pkgs" 2>&1; then
+          ran_post_changes=1
+          env LC_ALL=C yay -Sua --noconfirm --cleanafter --sudo pkexec --ignore "$ignore_pkgs" 2>&1 | tee -a "$post_log"
+          aur_rc="${PIPESTATUS[0]}"
+          if [ "$aur_rc" -ne 0 ]; then
             echo "AUR upgrade failed"
             post_ok=0
             post_notes+=("AUR upgrade failed")
@@ -1078,12 +1121,42 @@ if command -v omarchy-migrate >/dev/null 2>&1; then
       omarchy-restart-shell 2>&1 || true
     fi
     echo "Running pending Omarchy migrations..."
-    if ! omarchy-migrate 2>&1; then
+    ran_post_changes=1
+    omarchy-migrate 2>&1 | tee -a "$post_log"
+    mig_rc="${PIPESTATUS[0]}"
+    if [ "$mig_rc" -ne 0 ]; then
       echo "Omarchy migrations failed"
       post_ok=0
       post_notes+=("migrations failed")
     fi
   fi
+fi
+boot_verified=1
+if [ "$ran_post_changes" -eq 1 ]; then
+  if [ -f "$post_log" ] && grep -Eq '(^omarchy-boot-(rebuild: pacman install|sync-initcpio: pacman) hook failed|^Boot hook .+ failed \(|^mkinitcpio failed for kernel )' "$post_log"; then
+    echo "Detected boot hook failure during post-update step"
+    boot_verified=0
+  fi
+  if [ "$boot_verified" -eq 1 ]; then
+    helper="/usr/lib/systemop/systemop-maintenance"
+    if ! is_trusted_helper "$helper" || ! is_compatible_helper "$helper" "4"; then
+      echo "Trusted root maintenance helper missing or outdated ($helper)"
+      boot_verified=0
+    else
+      echo "Verifying final boot state..."
+      if command -v omarchy-shell >/dev/null 2>&1; then
+        omarchy-shell -q omarchy.polkit expect "$helper --verify-boot" 'SystemOP needs administrator access to verify the boot configuration after updates' >/dev/null 2>&1 || true
+      fi
+      if ! pkexec "$helper" --verify-boot; then
+        echo "Final boot verification failed"
+        boot_verified=0
+      fi
+    fi
+  fi
+fi
+if [ "$boot_verified" -ne 1 ]; then
+  echo "@@STEP:sys_update:ERROR:Boot verification failed — do not reboot"
+  exit 1
 fi
 if [ "$post_ok" -eq 1 ]; then
   if command -v omarchy-shell >/dev/null 2>&1; then

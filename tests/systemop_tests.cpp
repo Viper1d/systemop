@@ -88,23 +88,37 @@ private slots:
         fake.close();
         QVERIFY(QFile::setPermissions(untrusted, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
         QVERIFY(!Backend::isTrustedHelper(untrusted));
+        QVERIFY(!Backend::isCompatibleHelper(untrusted, QStringLiteral("4")));
         QVERIFY(!Backend::isCompatibleHelper(untrusted, QStringLiteral("3")));
         QVERIFY(Backend::isTrustedHelper("/usr/bin/bash"));
+        QVERIFY(!Backend::isCompatibleHelper("/usr/bin/bash", QStringLiteral("4")));
         QVERIFY(!Backend::isCompatibleHelper("/usr/bin/bash", QStringLiteral("3")));
         QVERIFY(!Backend::isCompatibleHelper("/usr/bin/bash", QStringLiteral("2")));
 
         const QString postScript = Backend::buildPostUpdateScript();
         QVERIFY(postScript.contains("is_repo_origin"));
+        QVERIFY(postScript.contains("is_trusted_helper"));
+        QVERIFY(postScript.contains("is_compatible_helper"));
         QVERIFY(postScript.contains("omarchy-pkg-aur-accessible"));
         QVERIFY(postScript.contains("yay -Sua"));
         QVERIFY(postScript.contains("omarchy-restart-shell"));
         QVERIFY(postScript.contains("omarchy-migrate"));
         QVERIFY(postScript.contains("post_ok"));
+        QVERIFY(postScript.contains("--verify-boot"));
+        QVERIFY(postScript.contains("boot_verified"));
+        QVERIFY(postScript.contains("Boot verification failed — do not reboot"));
         QVERIFY(postScript.contains("omarchy.system-update clear"));
         QVERIFY(postScript.contains("@@STEP:sys_update:WARN:"));
         QVERIFY(postScript.contains("pacman -Qo"));
         QVERIFY(postScript.contains("Hyprland"));
         QVERIFY(postScript.contains("@@REBOOT_REQUIRED"));
+        const int verifyIdx = postScript.indexOf(QStringLiteral("boot_verified=1"));
+        const int verifyFlagIdx = postScript.indexOf(QStringLiteral("--verify-boot"));
+        const int clearIdx = postScript.indexOf(QStringLiteral("omarchy.system-update clear"));
+        const int rebootIdx = postScript.indexOf(QStringLiteral("@@REBOOT_REQUIRED"));
+        QVERIFY(verifyIdx > 0 && verifyFlagIdx > verifyIdx);
+        QVERIFY(clearIdx > verifyFlagIdx);
+        QVERIFY(rebootIdx > verifyFlagIdx);
     }
 
     void themeFallsBack()

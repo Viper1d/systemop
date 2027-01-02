@@ -11,7 +11,7 @@ One-click system maintenance, cache cleanup, package & firmware updates, and Sna
 
 - **Live Telemetry:** Disk usage (`/` and `/boot`), pending official + AUR updates, cache sizes, systemd service health, and orphan count.
 - **User & Browser Cache Cleanup:** Clears Chrome disk/code caches (without touching profiles), `tracker3`, Omarchy image-selector & stale keybindings temp files, `yay`, `mise`, `pip`, and thumbnail caches, and prunes old Omarchy `mise` tool versions without touching personal tools.
-- **Omarchy-Safe Updates:** Acquires `omarchy-update-lock`, creates a pre-update Snapper snapshot (verifying the `systemd-boot` entry when managed), runs `omarchy-update-repo-priority` (Omarchy 4.7+), refreshes keyrings fail-closed via `omarchy-update-keyring`, runs `OMARCHY_UPDATE_PACMAN=1 pacman -Syu` in a systemd scope, removes orphaned packages, verifies the boot chain (`omarchy-update-boot` / `omarchy-boot-sync verify`), updates AUR packages (skipping repo-origin foreign packages) and `mise` tools, runs pending Omarchy migrations, and checks firmware (`fwupdmgr`).
+- **Omarchy-Safe Updates:** Acquires `omarchy-update-lock`, creates a pre-update Snapper snapshot (verifying the `systemd-boot` entry when managed), runs `omarchy-update-repo-priority` (Omarchy 4.7+), refreshes keyrings fail-closed via `omarchy-update-keyring`, runs `OMARCHY_UPDATE_PACMAN=1 pacman -Syu` in a systemd scope, removes orphaned packages, verifies the boot chain (`omarchy-update-boot` / `omarchy-boot-sync verify`), updates AUR packages (skipping repo-origin foreign packages) and `mise` tools, runs pending Omarchy migrations, re-verifies the final boot state via `--verify-boot` after AUR upgrades/migrations before clearing the update badge or recommending reboot, and checks firmware (`fwupdmgr`).
 - **Pacman & Journal Cleanup:** Clears cached pacman packages (`paccache -rk0` / `paccache -ruk0`) and vacuums systemd journals (`7d` / `50 MB`).
 - **Snapshot Pruning *(off by default)*:** Scoped to explicitly selected Snapper configurations (defaults to `root` only), prunes only older automatic (`number`/`timeline`) snapshots while preserving manual snapshots, `important=yes`, the booted snapshot, and the latest automatic snapshot. Requires a read-only preview and confirmation of the exact snapshot IDs before deletion, rechecks for plan drift at execution time, reports actual deletion results, and syncs managed boot entries (`systemd-boot` and/or Limine).
 - **SSD TRIM & System Health:** Runs `fstrim -av` and verifies `btrfs device stats /`, `pacman -Dk`, and systemd units.
@@ -31,8 +31,8 @@ Designed for **Omarchy** (Arch Linux + Hyprland).
 Download the latest `.pkg.tar.zst` package from the [Releases](https://github.com/Viper1d/systemop/releases/latest) page and install it with `pacman`:
 
 ```sh
-curl -fLO https://github.com/Viper1d/systemop/releases/latest/download/systemop-1.0.3-1-x86_64.pkg.tar.zst
-sudo pacman -U systemop-1.0.3-1-x86_64.pkg.tar.zst
+curl -fLO https://github.com/Viper1d/systemop/releases/latest/download/systemop-1.0.4-1-x86_64.pkg.tar.zst
+sudo pacman -U systemop-1.0.4-1-x86_64.pkg.tar.zst
 ```
 
 Verify the download with the published checksums if desired:
@@ -85,6 +85,10 @@ Launch **SystemOP** from your Omarchy app launcher or run `systemop` from a term
 
 ## Latest Changes & Updates
 
+- **v1.0.4 — Post-Update Final Boot Verification (`SYSTEMOP_HELPER_API=4`):**
+  - Bumped trusted helper API to `SYSTEMOP_HELPER_API=4` (in sync with `omarchy-systemop-plugin`) and extracted `verify_boot_state()` with a new `--verify-boot` flag in `helpers/systemop-maintenance`.
+  - Updated `buildPostUpdateScript()` to log AUR upgrades and Omarchy migrations, check for boot-hook failure patterns, verify the trusted helper, and run `--verify-boot` before clearing `omarchy.system-update` or emitting `@@REBOOT_REQUIRED`.
+  - Cleared `m_rebootRecommended` and marked `sys_update` as `error` whenever post-update verification fails, and re-verified boot state after combined snapshot pruning and system updates.
 - **v1.0.3 — Omarchy 4.6.3/4.7 RC Hardening, PlainText Safety & i18n Parity:**
   - Hardened `helpers/systemop-maintenance` (synced with `omarchy-systemop-plugin` v1.0.5) to pass `OMARCHY_PATH` when invoking `omarchy-update-keyring` and `omarchy-update-boot` under `pkexec` (fixing `aarch64` keyring fallback) and expanded boot-hook failure detection to catch both `4.6.3-1` (`Boot hook ... failed`, `mkinitcpio failed for kernel`) and `4.7 RC` messages.
   - Added `Text.PlainText` / `TextEdit.PlainText` on dynamic UI fields in `Main.qml`, completed Danish/Swedish translations for helper trust/API error notices (and removed stale temporary-script keys), and added `isCompatibleHelper` unit tests.
